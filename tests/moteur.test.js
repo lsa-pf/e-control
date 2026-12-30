@@ -1,0 +1,29 @@
+// Essais du moteur : node --test tests/moteur.test.js
+const test = require('node:test'), assert = require('node:assert');
+const M = require('../moteur.js');
+const ep = { id: 'e', nom: 'Slalom', date: '2027-03-20' }, qui = { uid: 'u', nom: 'Hiro A.' };
+const eng = l => ({ id: 'x', n: '3', prenom: 'Teiva', nom: 'Marama', licence: l, vehicule: { marque: 'Peugeot', modele: '106', immat: '158 432-p' } });
+const plein = (l) => { const c = M.nouveauControle(ep, eng(l), qui, '2027-03-20T07:00', true); M.tousPoints(c.fiche).forEach(p => { if (M.exige(p, l)) c.points[p.id] = { s: 'ok' }; }); c.permis = { s: 'ok' }; return c; };
+
+test('24 points, identifiants uniques', () => { const p = M.tousPoints(M.FICHE_2026); assert.equal(p.length, 24); assert.equal(new Set(p.map(x => x.id)).size, 24); });
+test('immatriculation comparée sans espaces ni tirets', () => assert.equal(M.normImmat('158 432-p'), '158432P'));
+test('combinaison non exigée à la journée seulement', () => { assert.equal(M.bilan(plein('jour')).na, 1); assert.equal(M.bilan(plein('annee')).na, 0); assert.equal(M.bilan(plein('annee')).ok, 24); });
+test('contrôle neuf : rien à signer', () => { const b = M.bilan(M.nouveauControle(ep, eng('annee'), qui, 't', true)); assert.equal(b.manque.length, 25); assert.equal(b.pretASigner, false); });
+test('remarque obligatoire pour « À vérifier » et « Non conforme »', () => { for (const s of ['av', 'nc']) { const c = plein('annee'); c.points.p06 = { s }; assert.equal(M.bilan(c).pretASigner, false); c.points.p06.note = 'fixation'; assert.equal(M.bilan(c).pretASigner, true); } });
+test('non conforme : départ refusé, même sans remarque et même signé', () => { const c = plein('annee'); c.points.p07 = { s: 'nc' }; assert.equal(M.etatControle(c).e, 'nc'); c.points.p07.note = 'x'; c.signatures = [{ nd: 0 }]; assert.equal(M.etatControle(c).e, 'nc'); });
+test('permis non présenté : bloquant comme un autre point', () => { const c = plein('annee'); c.permis = { s: 'absent' }; assert.equal(M.etatControle(c).e, 'nc'); });
+test('concertation : lève le blocage, garde l’origine, demande une nouvelle signature', () => {
+  const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'sangle effilochée' }; c.signatures = [{ nd: 0 }];
+  c.decisions.push({ point: 'p07', etat: 'av', solution: 'harnais remplacé' });
+  assert.equal(c.points.p07.note, 'sangle effilochée');
+  assert.equal(M.etatControle(c).e, 'cours'); assert.equal(M.libelleEtat(c), 'À faire signer'); assert.equal(M.bilan(c).pretASigner, true);
+  c.signatures.push({ nd: 1 }); assert.equal(M.etatControle(c).e, 'av'); assert.equal(M.libelleEtat(c), 'Contrôlé · 1 à vérifier');
+});
+test('refus maintenu en concertation : reste bloquant', () => { const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'x' }; c.decisions.push({ point: 'p07', etat: 'nc', solution: 'pas d’accord' }); assert.equal(M.etatControle(c).e, 'nc'); });
+test('résumé pour le PC course : ni permis ni immatriculation', () => { const t = JSON.stringify(M.resume({ ...eng('annee'), permis: { num: 'SECRET1' } }, plein('annee'), 't')); assert.ok(!/SECRET1|158|permis|immat/i.test(t)); });
+test('contrôles précédents : même véhicule, signés, plus récents d’abord', () => {
+  const c = { ...plein('annee'), id: 'c' }, v = (id, at, sig, im) => ({ id, creeAt: at, signatures: sig ? [{}] : [], immatN: im || '158432P' });
+  assert.deepEqual(M.precedents([v('a', '2026-09'), v('b', '2026-09', 1), v('d', '2026-11', 1), v('z', '2026-10', 1, 'AUTRE'), v('f', '2028', 1), c], c).map(x => x.id), ['d', 'b']);
+});
+test('permis présenté après la concertation : la présentation l’emporte', () => { const c = plein('annee'); c.permis = { s: 'absent', at: 't1' }; c.decisions.push({ point: 'permis', etat: 'av', solution: 'x', at: 't2' }); assert.equal(M.etatPermis(c), 'av'); c.permis = { s: 'ok', at: 't3' }; assert.equal(M.etatPermis(c), 'ok'); });
+test('voiture refusée puis remplacée : le refus reste dans l’historique', () => { const x = plein('annee'); x.id = 'x'; x.creeAt = '2026'; x.points.p07 = { s: 'nc', note: 'x' }; assert.equal(M.precedents([x], { ...plein('annee'), id: 'c' }).length, 1); });
