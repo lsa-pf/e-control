@@ -83,6 +83,8 @@
       if (e.s === 'av') r.aVerifier.push({ point: p.id, t: p.t, note: e.note });
       if (e.s === 'nc') r.bloquants.push({ point: p.id, t: p.t, note: e.note, par: e.origine.par, at: e.origine.at });
       if (e.s !== 'ok' && !String(e.note).trim()) r.manque.push({ point: p.id, quoi: 'remarque' });
+      // Un refus de départ doit être enregistré avant la signature : c'est ce qui ouvre la concertation
+      else if (e.s === 'nc' && !e.origine.fixe && !e.decision && !(c.signatures || []).length) r.manque.push({ point: p.id, quoi: 'refus' });
     });
     const nd = (c.decisions || []).length, sig = c.signatures || [];
     r.signe = sig.length > 0;

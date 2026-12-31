@@ -140,13 +140,14 @@ function ecranAccueil() {
   }[S.acces];
   return `<main class="accueil"><div class="carte">${LOGO}<h1>${t[0]}</h1>${t[1]}</div></main>`;
 }
+const LIC = { jour: 'Journée', annee: 'Année' };
 function lignes() {
   const q = M.cherche(S.q);
   const l = D.engages.map(e => ({ e, c: controleDe(e) })).map(x => ({ ...x, et: M.etatControle(x.c).e }))
     .filter(x => S.filtre === 'tous' || (S.filtre === 'fait' ? /ok|av/.test(x.et) : x.et === S.filtre))
     .filter(x => { const v = (x.c || x.e).vehicule; return !q || M.cherche([x.e.n, x.e.prenom, x.e.nom, x.e.prenom, v.marque, v.modele, v.immat].join(' ')).includes(q); });
   if (!l.length) return '<p class="vide">Aucun véhicule ne correspond.</p>';
-  return l.map(({ e, c, et }) => { const v = (c || e).vehicule; return `<button class="ligne" data-a="ouvrir" data-e="${esc(e.id)}"><span class="mono">${esc(e.n) || '—'}</span><span class="fort coupe">${esc(M.nomPilote(e))}</span><span class="coupe v">${esc(voiture(v))} · ${cyl(v.cylindree)}${v.turbo ? ' turbo' : ''}</span><span class="mono im">${esc(v.immat)}</span><span class="li">${e.licence === 'jour' ? 'Journée' : e.licence === 'annee' ? 'Année' : '—'}</span><span><em class="puce ${PUCE[et]}">${esc(M.libelleEtat(c))}</em></span></button>`; }).join('');
+  return l.map(({ e, c, et }) => { const v = (c || e).vehicule; return `<button class="ligne" data-a="ouvrir" data-e="${esc(e.id)}"><span class="mono">${esc(e.n) || '—'}</span><span class="pil"><span class="fort coupe">${esc(M.nomPilote(e))}</span><small>${LIC[e.licence] ? 'Licence ' + LIC[e.licence].toLowerCase() : 'Licence à préciser'}</small></span><span class="v"><span class="coupe">${esc(voiture(v))}</span><small>${cyl(v.cylindree)}${v.turbo ? ' turbo' : ''}</small></span><span class="mono im">${esc(v.immat)}</span><span class="li">${LIC[e.licence] || '—'}</span><span><em class="puce ${PUCE[et]}">${esc(M.libelleEtat(c))}</em></span></button>`; }).join('');
 }
 function ecranListe() {
   const ep = epreuve();
@@ -206,7 +207,7 @@ function ecranFiche(e) {
     ${exige ? `<div class="ets">${bt('ok', 'Contrôlé', 'e-ok')}${bt('av', 'À vérifier', 'e-av')}${bt('nc', 'Non conforme', 'e-nc')}</div>` : '<div class="na">Non exigée : titre de participation</div>'}
     ${hp(prec[0], p.id)}${hp(prec[1], p.id)}
     ${saisie ? `<div class="rem"><label for="r-${p.id}">Remarque (obligatoire)</label><textarea id="r-${p.id}" rows="2" data-b="r-${p.id}" data-note="${p.id}" placeholder="${s === 'nc' ? 'Ce qui interdit le départ' : 'Ce qui est à corriger pour la prochaine fois'}">${esc(val('r-' + p.id, o.note))}</textarea>${s === 'nc' ? `<button class="b rougeb" data-a="fixer" data-p="${p.id}">Enregistrer le refus de départ</button><span class="petit">Une fois enregistré, il ne se lève qu’en concertation.</span>` : ''}</div>` : ''}
-    ${s === 'nc' && (o.fixe || x.decision) ? `<div class="rem">${zoneBlocage(e, c, p.id, true)}</div>` : ''}</div>`;
+    ${s === 'nc' && (o.fixe || x.decision || b.signe) ? `<div class="rem">${zoneBlocage(e, c, p.id, true)}</div>` : ''}</div>`;
   };
   let i = 0;
   const etat = M.etatControle(c);
@@ -288,18 +289,27 @@ function rendre(parDonnees) {
 }
 
 // ---------- Signature au doigt : gardée en tracé (quelques ko), pas en image
-let traits = [], trait = null;
-function prepareSignature() {
-  const cv = $('#sig'), r = cv.getBoundingClientRect(), z = window.devicePixelRatio || 1; cv.width = r.width * z; cv.height = r.height * z; traits = []; trait = null;
-  const g = cv.getContext('2d'); g.scale(z, z); g.lineWidth = 2.8; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#0E1B2C';
-  const pt = ev => { const b = cv.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; };
+// Les points sont notés dans le repère du cadre où le pilote a commencé (refSig). Si l'iPad tourne, la signature
+// est redessinée à l'échelle du nouveau cadre, sans déformation et sans rétrécir d'une rotation à l'autre.
+let traits = [], trait = null, refSig = null, vueSig = null;
+function prepareSignature(garder) {
+  const cv = $('#sig'), r = cv.getBoundingClientRect(), z = window.devicePixelRatio || 1;
+  if (garder) { if (trait && trait.length > 1) traits.push(trait); } else { traits = []; refSig = [r.width, r.height]; }
+  trait = null; cv.width = r.width * z; cv.height = r.height * z;
+  const k = Math.min(r.width / refSig[0], r.height / refSig[1]), dx = (r.width - refSig[0] * k) / 2, dy = (r.height - refSig[1] * k) / 2;
+  vueSig = { l: r.width, h: r.height, k, dx, dy };
+  const g = cv.getContext('2d'); g.setTransform(z * k, 0, 0, z * k, z * dx, z * dy); g.lineWidth = 2.8 / k; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#0E1B2C';
+  traits.forEach(t => { g.beginPath(); t.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.stroke(); });
+  suiviSig.disconnect(); suiviSig.observe(cv);
+  const pt = ev => { const b = cv.getBoundingClientRect(); return [(ev.clientX - b.left - dx) / k, (ev.clientY - b.top - dy) / k]; };
   cv.onpointerdown = ev => { ev.preventDefault(); if (trait) return; try { cv.setPointerCapture(ev.pointerId); } catch (x) {} trait = [pt(ev)]; trait.id = ev.pointerId; $('#aide').hidden = true; };
-  cv.onpointermove = ev => { if (!trait || ev.pointerId !== trait.id) return; const p = pt(ev), q = trait[trait.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) < 2) return; g.beginPath(); g.moveTo(...q); g.lineTo(...p); g.stroke(); trait.push(p); };
+  cv.onpointermove = ev => { if (!trait || ev.pointerId !== trait.id) return; const p = pt(ev), q = trait[trait.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) * k < 2) return; g.beginPath(); g.moveTo(...q); g.lineTo(...p); g.stroke(); trait.push(p); };
   cv.onpointerup = cv.onpointercancel = ev => { if (!trait || ev.pointerId !== trait.id) return; if (trait.length > 1) traits.push(trait); trait = null; };
 }
-const traceSvg = () => { const r = $('#sig').getBoundingClientRect(), z = 1000 / r.width; return traits.map(t => t.map((p, i) => (i ? 'L' : 'M') + Math.round(p[0] * z) + ' ' + Math.round(p[1] * z)).join('')).join(''); };
+const suiviSig = new ResizeObserver(() => { const cv = $('#sig'); if (!cv || !vueSig) return; const r = cv.getBoundingClientRect(); if (r.width && r.height && (Math.abs(r.width - vueSig.l) > 1 || Math.abs(r.height - vueSig.h) > 1)) prepareSignature(true); });
+// Tracé enregistré : cadre visible ramené à 1 000 de large
+const traceSvg = () => { const { l, k, dx, dy } = vueSig, z = 1000 / l; return traits.map(t => t.map((p, i) => (i ? 'L' : 'M') + Math.round((p[0] * k + dx) * z) + ' ' + Math.round((p[1] * k + dy) * z)).join('')).join(''); };
 const longueur = () => traits.reduce((s, t) => s + t.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - t[i][0], p[1] - t[i][1]), 0), 0);
-window.addEventListener('resize', () => { if ($('#sig') && !frappe()) { $('#aide').hidden = false; prepareSignature(); } });
 
 // ---------- Actions
 const courant = () => { const e = engage(route()[1]); return { e, c: controleDe(e) }; };
