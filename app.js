@@ -1,6 +1,7 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
+const VERSION_OUTIL = 5; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
 const S = { moi: null, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
@@ -166,7 +167,7 @@ function ecranListe() {
   <div class="outils"><input id="q" type="search" aria-label="Rechercher" placeholder="N°, pilote, immatriculation, marque…" value="${esc(S.q)}">${f('tous', 'Tous')}${f('todo', 'À contrôler')}${f('cours', 'En cours')}${f('fait', 'Contrôlés')}${f('nc', 'Non conformes')}<button class="b bleu" data-a="horsliste">+ Véhicule hors liste</button></div>
   ${S.form === 'horsliste' ? formHorsListe() : ''}
   <div class="table"><div class="ligne entete"><span>N°</span><span>Pilote</span><span class="v">Véhicule</span><span class="im">Immat.</span><span class="li">Licence</span><span>Contrôle technique</span></div><div id="lignes">${lignes()}</div></div>
-  <p class="petit">Touchez une ligne pour ouvrir le passeport technique. Une fiche ouverte par un commissaire apparaît « En cours » chez l’autre.</p></main>`;
+  <p class="petit">Touchez une ligne pour ouvrir le passeport technique. Une fiche ouverte par un commissaire apparaît « En cours » chez l’autre. · Version ${VERSION_OUTIL}</p></main>`;
 }
 const champ = (k, t, d, opt) => `<label class="champ ${(opt || {}).large ? 'large' : ''}"><span>${t}</span><input id="f-${k}" data-b="${k}" value="${esc(val(k, d))}" ${(opt || {}).num ? 'inputmode="numeric"' : ''} ${(opt || {}).type ? `type="${opt.type}"` : 'type="text"'} autocomplete="off"></label>`;
 const choix = (k, t, l, d) => `<label class="champ"><span>${t}</span><select id="f-${k}" data-b="${k}">${l.map(([v, x]) => `<option value="${esc(v)}" ${String(val(k, d)) === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
@@ -419,6 +420,6 @@ document.addEventListener('change', ev => {
 
 rendre();
 if (window.DEMO || /[?&]demo\b/.test(location.search)) window.demarrer(window.BaseDemo());
-else import('./base-firebase.js').catch(() => { S.acces = 'attente'; app.innerHTML = '<main class="accueil"><div class="carte"><h1>Pas de réseau</h1><p>La première ouverture demande une connexion. Réessayez dès que le réseau est revenu.</p></div></main>'; });
+else import('./base-firebase.js?v=' + VERSION_OUTIL).catch(() => { S.acces = 'attente'; app.innerHTML = '<main class="accueil"><div class="carte"><h1>Pas de réseau</h1><p>La première ouverture demande une connexion. Réessayez dès que le réseau est revenu.</p></div></main>'; });
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
