@@ -100,7 +100,12 @@ function avecMaj(c, d) { // applique localement les changements, pour calculer l
   return n;
 }
 function majControle(e, c, d, autres) {
-  return ecrire([{ op: 'maj', p: pC(c), d }, { op: 'creer', p: 'ct_epreuves/' + c.epreuve.id + '/resume/' + e.id, d: M.resume(e, avecMaj(c, d), maintenant()) }].concat(autres || []));
+  const n = avecMaj(c, d), pE = 'ct_epreuves/' + c.epreuve.id + '/engages/';
+  const p = ecrire([{ op: 'maj', p: pC(c), d }, { op: 'creer', p: 'ct_epreuves/' + c.epreuve.id + '/resume/' + e.id, d: M.resume(e, n, maintenant()) }].concat(autres || []));
+  // Affichage immédiat, sans attendre la réponse de la base : sinon l'ancien choix réapparaît un instant. En cas de refus, la base renvoie l'état enregistré.
+  D.controles = (D.controles || []).map(x => x.id === c.id ? n : x);
+  (autres || []).forEach(o => { if (o.op === 'maj' && o.p.startsWith(pE)) D.engages = D.engages.map(x => pE + x.id === o.p ? avecMaj(x, o.d) : x); });
+  return p;
 }
 function creerControle(e, rang, vehicule, reprend) {
   const ep = epreuve(), base = Object.assign({}, e, vehicule ? { vehicule } : {});
