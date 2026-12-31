@@ -28,3 +28,8 @@ test('contrôles précédents : même véhicule, signés, plus récents d’abor
 });
 test('permis présenté après la concertation : la présentation l’emporte', () => { const c = plein('annee'); c.permis = { s: 'absent', at: 't1' }; c.decisions.push({ point: 'permis', etat: 'av', solution: 'x', at: 't2' }); assert.equal(M.etatPermis(c), 'av'); c.permis = { s: 'ok', at: 't3' }; assert.equal(M.etatPermis(c), 'ok'); });
 test('voiture refusée puis remplacée : le refus reste dans l’historique', () => { const x = plein('annee'); x.id = 'x'; x.creeAt = '2026'; x.points.p07 = { s: 'nc', note: 'x' }; assert.equal(M.precedents([x], { ...plein('annee'), id: 'c' }).length, 1); });
+test('même numéro de version partout', () => {
+  const fs = require('node:fs'), l = f => fs.readFileSync(__dirname + '/../' + f, 'utf8'), v = l('app.js').match(/VERSION_OUTIL = (\d+)/)[1];
+  const vus = [...(l('sw.js') + l('index.html')).matchAll(/(?:e-control-v|\?v=)(\d+)/g)].map(x => x[1]);
+  assert.equal(vus.length, 10); assert.ok(vus.every(x => x === v));
+});
