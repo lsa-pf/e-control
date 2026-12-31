@@ -174,13 +174,15 @@ const formHorsListe = () => `<div class="carte form"><h2>Véhicule hors liste</h
 
 function blocPermis(e, c, edit) {
   const p = e.permis || {}, k = e.permisCorrige, a = k || p, s = (c.permis || {}).s || '', d = M.decision(c, 'permis'), connu = !!p.num;
-  const bt = (v, t, cl) => `<button class="et ${s === v ? cl : ''}" data-a="permis" data-s="${v}" aria-pressed="${s === v}" ${edit ? '' : 'disabled'}>${t}</button>`;
+  // Relevé en cours : seul le bouton du milieu est allumé, l'ancien choix ne s'affiche plus tant qu'on n'a ni enregistré ni annulé
+  const saisie = S.form === 'permis' && edit, vu = saisie ? 'corrige' : s;
+  const bt = (v, t, cl) => `<button class="et ${vu === v ? cl : ''}" data-a="permis" data-s="${v}" aria-pressed="${vu === v}" ${edit ? '' : 'disabled'}>${t}</button>`;
   const info = (t, v) => `<div><span class="lib">${t}</span><b>${esc(v) || '—'}</b></div>`;
-  return `<section class="carte permis ${!d && s === 'absent' ? 'fnc' : ''}" id="permis"><div class="ph"><h2>Permis de conduire</h2><span>${connu ? 'Comparer l’original présenté par le pilote aux données de l’engagement' : 'Aucun numéro transmis : à relever sur l’original'}</span></div>
-  <div class="pg">${info('Numéro', a.num)}${info('Délivré le', M.dateFr(a.date))}${info('À', a.lieu)}<div class="ets">${connu ? bt('ok', 'Présenté et concordant', 'e-ok') : ''}${bt('corrige', connu ? 'Présenté, à corriger' : 'Présenté, à saisir', 'e-ok')}${bt('absent', 'Non présenté', 'e-nc')}</div></div>
+  return `<section class="carte permis ${!d && vu === 'absent' ? 'fnc' : ''}" id="permis"><div class="ph"><h2>Permis de conduire</h2><span>${connu ? 'Comparer l’original présenté par le pilote aux données de l’engagement' : 'Aucun numéro transmis : à relever sur l’original'}</span></div>
+  <div class="pg">${info('Numéro', a.num)}${info('Délivré le', M.dateFr(a.date))}${info('À', a.lieu)}<div class="ets">${connu ? bt('ok', 'Présenté et concordant', 'e-ok') : ''}${bt('corrige', vu === 'corrige' && !saisie ? (connu ? 'Présenté et corrigé' : 'Présenté et relevé') : connu ? 'Présenté, à corriger' : 'Présenté, à saisir', saisie ? 'e-sel' : 'e-ok')}${bt('absent', 'Non présenté', 'e-nc')}</div></div>
   ${k && connu ? `<p class="petit">Corrigé par ${esc(k.par)} à ${heure(k.at)} · à l’engagement : ${esc(p.num)}, ${M.dateFr(p.date)}, ${esc(p.lieu)}</p>` : ''}
-  ${S.form === 'permis' && edit ? `<div class="form"><div class="grille">${champ('pnum', 'Numéro lu sur l’original', a.num)}${champ('pdate', 'Délivré le', a.date, { type: 'date' })}${champ('plieu', 'À', a.lieu)}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="permisok">Enregistrer le permis</button></div></div>` : ''}
-  ${zoneBlocage(e, c, 'permis', s === 'absent')}</section>`;
+  ${saisie ? `<div class="form"><div class="grille">${champ('pnum', 'Numéro lu sur l’original', a.num)}${champ('pdate', 'Délivré le', a.date, { type: 'date' })}${champ('plieu', 'À', a.lieu)}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="permisok">Enregistrer le permis</button></div></div>` : ''}
+  ${saisie ? '' : zoneBlocage(e, c, 'permis', s === 'absent')}</section>`;
 }
 // Sous un point bloquant : la décision prise, ou l'accès à la concertation
 function zoneBlocage(e, c, cle, bloque) {
@@ -221,9 +223,9 @@ function ecranFiche(e) {
   ${blocPermis(e, c, edit)}
   <section class="carte points"><div class="point ph0"><span></span><span class="lib">Point de contrôle</span><span class="lib bleu">Aujourd’hui</span><span class="lib h">${prec[0] ? 'Précédent<br>' + M.dateFr(prec[0].epreuve.date) : ''}</span><span class="lib h">${prec[1] ? 'Précédent<br>' + M.dateFr(prec[1].epreuve.date) : ''}</span></div>
   ${c.fiche.rubriques.map(r => `<h2>${esc(r.t)}</h2>${r.points.map(p => pt(p, ++i)).join('')}`).join('')}</section>
-  <div class="bas"><div class="av1"><div><b>${b.permis ? (b.permis === 'absent' ? 'Permis non présenté' : 'Permis vu') : 'Permis à voir'} · ${b.vus} / ${b.total} points vus</b> · ${b.av} à vérifier · ${b.nc} non conforme${b.nc > 1 ? 's' : ''}${b.na ? ' · ' + b.na + ' non exigé' : ''}</div><div class="jauge"><i style="width:${Math.round((b.vus + (b.permis ? 1 : 0)) / (b.total + 1) * 100)}%"></i></div></div>
+  <div class="bas"><div class="av1"><div><b>${S.form === 'permis' && edit ? 'Permis à enregistrer' : b.permis ? (b.permis === 'absent' ? 'Permis non présenté' : 'Permis vu') : 'Permis à voir'} · ${b.vus} / ${b.total} points vus</b> · ${b.av} à vérifier · ${b.nc} non conforme${b.nc > 1 ? 's' : ''}${b.na ? ' · ' + b.na + ' non exigé' : ''}</div><div class="jauge"><i style="width:${Math.round((b.vus + (b.permis ? 1 : 0)) / (b.total + 1) * 100)}%"></i></div></div>
   ${b.manque.length && edit ? `<button class="b sombre" data-a="manque">Voir ce qui manque (${b.manque.length})</button>` : ''}
-  ${!b.signe || b.aResigner ? `<button class="b cyan" data-a="signer" ${b.pretASigner && (edit || b.signe) ? '' : 'disabled'}>Passer à la signature du pilote</button>` : ''}</div></main>`;
+  ${!b.signe || b.aResigner ? `<button class="b cyan" data-a="signer" ${b.pretASigner && (edit || b.signe) && S.form !== 'permis' ? '' : 'disabled'}>Passer à la signature du pilote</button>` : ''}</div></main>`;
 }
 function ecranConcertation(e, cle) {
   const c = controleDe(e); if (!c) return ecranFiche(e);
@@ -324,6 +326,8 @@ function concerter(etat) {
   message(/nc|absent/.test(etat) ? 'Refus de départ maintenu.' : 'Décision enregistrée.');
   if (!/nc|absent/.test(etat) && apres.pretASigner && !apres.bloquants.length) aller('fiche', e.id, 'signature'); else aller('fiche', e.id);
 }
+// Le permis n'est plus « corrigé » : les données de l'engagement s'affichent de nouveau
+const sansCorrection = (e, c) => e.permisCorrige ? [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { permisCorrige: null } }] : [];
 const A = {
   entrer() { Base.connecter().catch(e => { if (!/popup-closed|cancelled/.test(e.code || '')) message('Connexion impossible : ' + (e.code || e.message), true); }); },
   sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies attendent encore le réseau : restez connecté jusqu’à leur envoi.', true); demander('Se déconnecter de cet iPad ?', 'Se déconnecter', () => Base.deconnecter()); },
@@ -350,10 +354,12 @@ const A = {
   reprendre() { const { e, c } = courant(); demander(`Reprendre la fiche ouverte par ${c.ouvertPar.nom} ? Elle ne sera plus modifiable sur son iPad.`, 'Reprendre', () => majControle(e, c, { ouvertPar: { ...qui(), at: maintenant() } }).catch(() => {})); },
   etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); if (s !== 'ok') setTimeout(() => { const t = $('#r-' + id); if (t) t.focus({ preventScroll: true }); }, 150); },
   fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); },
-  permis(b) { const { e, c } = courant(), s = b.dataset.s; if (s === 'corrige') { S.form = 'permis'; S.b = {}; rendre(); return; } S.form = null; if ((c.permis || {}).s !== s) majControle(e, c, { permis: { s, par: S.moi.nom, at: maintenant() } }).catch(() => {}); },
+  permis(b) { const { e, c } = courant(), s = b.dataset.s; if (s === 'corrige') { S.form = 'permis'; S.b = {}; rendre(); return; } S.form = null; S.b = {}; if ((c.permis || {}).s !== s) majControle(e, c, { permis: { s, par: S.moi.nom, at: maintenant() } }, sansCorrection(e, c)).catch(() => {}); rendre(); },
   permisok() {
     const { e, c } = courant(), a = e.permisCorrige || e.permis || {}, num = val('pnum', a.num).trim(); if (!num) return message('Le numéro du permis est nécessaire.', true);
     const k = { num, date: val('pdate', a.date), lieu: val('plieu', a.lieu).trim(), par: S.moi.nom, at: maintenant() }; S.form = null; S.b = {};
+    // Rien ne diffère de l'engagement : le permis est concordant, pas corrigé
+    const o = e.permis || {}; if (o.num && ['num', 'date', 'lieu'].every(x => (k[x] || '') === (o[x] || ''))) return A.permis({ dataset: { s: 'ok' } });
     majControle(e, c, { permis: { s: 'corrige', par: S.moi.nom, at: maintenant() } }, [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { permisCorrige: k } }]).catch(() => {}); rendre();
   },
   vehiculeok() {
