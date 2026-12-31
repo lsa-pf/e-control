@@ -1,6 +1,6 @@
 // e-Control (contrôle technique) — mise en cache pour s'ouvrir même sans réseau.
 // Changer VERSION à chaque mise à jour de la page pour que les appareils la récupèrent.
-const VERSION = 'e-control-v3';
+const VERSION = 'e-control-v4';
 const FILES = ['./', './index.html', './style.css', './moteur.js', './base-demo.js', './base-firebase.js', './app.js', './fonts/barlow-latin-400-normal.woff2', './fonts/barlow-latin-600-normal.woff2', './fonts/barlow-latin-700-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2', './fonts/ibm-plex-mono-latin-500-normal.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
