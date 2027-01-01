@@ -3,8 +3,10 @@ window.BaseDemo = function () {
   const M = window.Moteur, docs = new Map(), abonnes = new Set();
   const copie = x => JSON.parse(JSON.stringify(x));
   const prevenir = () => abonnes.forEach(f => f());
+  const images = new Map();
   const Base = {
     demo: true,
+    photos: { suivre() {}, envoyer() {}, deposer(ch, b) { images.set(ch, URL.createObjectURL(b)); return Promise.resolve(); }, adresse: ch => images.get(ch) || '', supprimer(ch) { images.delete(ch); return Promise.resolve(); } },
     surConnexion(cb) { setTimeout(() => cb({ uid: 'demo-1', email: 'hiro@exemple.pf', nom: 'Hiro A.' }), 0); },
     connecter() { return Promise.resolve(); },
     deconnecter() { location.reload(); },

@@ -1,7 +1,7 @@
 // e-Control (contrôle technique) — mise en cache pour s'ouvrir même sans réseau.
 // Changer VERSION (partout où figure le numéro : ici, index.html et VERSION_OUTIL dans app.js) à chaque mise à jour de la page pour que les appareils la récupèrent.
-const VERSION = 'e-control-v5';
-const FILES = ['./', './index.html', './style.css?v=5', './moteur.js?v=5', './base-demo.js?v=5', './base-firebase.js?v=5', './app.js?v=5', './fonts/barlow-latin-400-normal.woff2', './fonts/barlow-latin-600-normal.woff2', './fonts/barlow-latin-700-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2', './fonts/ibm-plex-mono-latin-500-normal.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const VERSION = 'e-control-v6';
+const FILES = ['./', './index.html', './style.css?v=6', './moteur.js?v=6', './base-demo.js?v=6', './base-firebase.js?v=6', './app.js?v=6', './fonts/barlow-latin-400-normal.woff2', './fonts/barlow-latin-600-normal.woff2', './fonts/barlow-latin-700-normal.woff2', './fonts/barlow-condensed-latin-700-normal.woff2', './fonts/ibm-plex-mono-latin-500-normal.woff2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

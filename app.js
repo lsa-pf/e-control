@@ -1,7 +1,7 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
-const VERSION_OUTIL = 5; // affichée sous la liste ; la même que dans sw.js et index.html
+const VERSION_OUTIL = 6; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
 const S = { moi: null, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
@@ -44,7 +44,7 @@ const reprendreRendu = () => setTimeout(() => { if (sale && !appui && !frappe())
 document.addEventListener('pointerdown', () => { appui = true; $('#msg').className = 'msg'; }, true);
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { appui = false; reprendreRendu(); }, true));
 document.addEventListener('focusout', reprendreRendu, true);
-window.addEventListener('online', () => { S.enLigne = true; reseau(); });
+window.addEventListener('online', () => { S.enLigne = true; reseau(); if (S.moi) Base.photos.envoyer(); });
 window.addEventListener('offline', () => { S.enLigne = false; reseau(); });
 function reseau() {
   const r = $('#reseau'); if (!r) return;
@@ -63,7 +63,7 @@ window.demarrer = function (base) {
     let tente = false;
     Base.ecoute('ct_habilites/' + u.email, (h, m) => {
       if (!S.moi && h && m.attente) return; // habilitation pas encore enregistrée par la base : les lectures seraient refusées
-      if (h && h.actif) { const deja = !!S.moi; S.moi = { uid: u.uid, email: u.email, nom: h.nom, role: h.role }; S.acces = 'ok'; if (!deja) abonner(); donneesChangees(); return; }
+      if (h && h.actif) { const deja = !!S.moi; S.moi = { uid: u.uid, email: u.email, nom: h.nom, role: h.role }; S.acces = 'ok'; if (!deja) { abonner(); Base.photos.suivre(n => { S.attente.p = n > 0; reseau(); }); Base.photos.envoyer(); } donneesChangees(); return; }
       if (!h && m.cache) return; // réponse locale incomplète : attendre la base
       S.moi = null;
       // Compte administrateur principal (défini dans les règles) : il s'habilite lui-même à sa première connexion. Refusé à tout autre compte.
@@ -84,7 +84,7 @@ function suivreEpreuve() {
   epSuivie = id; abos.forEach(f => f()); abos = []; D.engages = D.controles = null; if (!id) return;
   const err = () => message('Lecture de l’épreuve impossible.', true);
   abos.push(Base.ecouteListe('ct_epreuves/' + id + '/engages', null, (l, m) => { D.engages = l.sort(M.ordreNumero); l.forEach(e => historique(M.normImmat((e.vehicule || {}).immat))); /* historiques gardés pour le hors réseau */ S.attente.e = m.attente; reseau(); donneesChangees(); }, err));
-  abos.push(Base.ecouteListe('ct_controles', ['epreuve.id', id], (l, m) => { D.controles = l; S.attente.c = m.attente; reseau(); donneesChangees(); }, err));
+  abos.push(Base.ecouteListe('ct_controles', ['epreuve.id', id], (l, m) => { D.controles = l; const nPh = l.reduce((x, c) => x + (c.photos || []).length, 0); if (nPh) Base.photos.envoyer(); S.attente.c = m.attente; reseau(); donneesChangees(); }, err));
 }
 // Historique du véhicule affiché : chargé une fois par immatriculation
 function historique(immatN) {
@@ -114,7 +114,7 @@ function creerControle(e, rang, vehicule, reprend) {
   const c = M.nouveauControle(ep, base, qui(), maintenant(), reglages().essai, null, anc && anc.vehicule.carburant), id = M.idControle(ep.id, e.id, rang);
   Object.assign(c, reprend || {});
   const ops = [{ op: 'creer', p: 'ct_controles/' + id, d: c }, { op: 'creer', p: 'ct_epreuves/' + ep.id + '/resume/' + e.id, d: M.resume(e, c, maintenant()) }];
-  if (vehicule || rang !== (e.rang || 1)) ops.push({ op: 'maj', p: 'ct_epreuves/' + ep.id + '/engages/' + e.id, d: { rang, vehicule: base.vehicule } });
+  if (vehicule || rang !== (e.rang || 1)) ops.push({ op: 'maj', p: 'ct_epreuves/' + ep.id + '/engages/' + e.id, d: { rang, vehicule: base.vehicule, vehiculeModifie: true } });
   return ecrire(ops);
 }
 // Fiche ouverte puis quittée sans rien saisir : elle redevient « À contrôler »
@@ -146,28 +146,32 @@ function ecranAccueil() {
   }[S.acces];
   return `<main class="accueil"><div class="carte">${LOGO}<h1>${t[0]}</h1>${t[1]}</div></main>`;
 }
+// Un engagement annulé disparaît de la liste, sauf si un contrôle avait déjà été ouvert
+const visibles = () => D.engages.filter(e => !e.annule || controleDe(e));
 const LIC = { jour: 'Journée', annee: 'Année' };
 function lignes() {
   const q = M.cherche(S.q);
-  const l = D.engages.map(e => ({ e, c: controleDe(e) })).map(x => ({ ...x, et: M.etatControle(x.c).e }))
+  const l = visibles().map(e => ({ e, c: controleDe(e) })).map(x => ({ ...x, et: M.etatControle(x.c).e }))
     .filter(x => S.filtre === 'tous' || (S.filtre === 'fait' ? /ok|av/.test(x.et) : x.et === S.filtre))
     .filter(x => { const v = (x.c || x.e).vehicule; return !q || M.cherche([x.e.n, x.e.prenom, x.e.nom, x.e.prenom, v.marque, v.modele, v.immat].join(' ')).includes(q); });
   if (!l.length) return '<p class="vide">Aucun véhicule ne correspond.</p>';
-  return l.map(({ e, c, et }) => { const v = (c || e).vehicule; return `<button class="ligne" data-a="ouvrir" data-e="${esc(e.id)}"><span class="mono">${esc(e.n) || '—'}</span><span class="pil"><span class="fort coupe">${esc(M.nomPilote(e))}</span><small>${LIC[e.licence] ? 'Licence ' + LIC[e.licence].toLowerCase() : 'Licence à préciser'}</small></span><span class="v"><span class="coupe">${esc(voiture(v))}</span><small>${cyl(v.cylindree)}${v.turbo ? ' turbo' : ''}</small></span><span class="mono im">${esc(v.immat)}</span><span class="li">${LIC[e.licence] || '—'}</span><span><em class="puce ${PUCE[et]}">${esc(M.libelleEtat(c))}</em></span></button>`; }).join('');
+  return l.map(({ e, c, et }) => { const v = (c || e).vehicule; return `<button class="ligne" data-a="ouvrir" data-e="${esc(e.id)}"><span class="mono">${esc(e.n) || '—'}</span><span class="pil"><span class="fort coupe">${esc(M.nomPilote(e))}</span><small>${e.annule ? 'Engagement annulé' : LIC[e.licence] ? 'Licence ' + LIC[e.licence].toLowerCase() : 'Licence à préciser'}</small></span><span class="v"><span class="coupe">${esc(voiture(v))}</span><small>${cyl(v.cylindree)}${v.turbo ? ' turbo' : ''}</small></span><span class="mono im">${esc(v.immat)}</span><span class="li">${LIC[e.licence] || '—'}</span><span><em class="puce ${PUCE[et]}">${esc(M.libelleEtat(c))}</em></span></button>`; }).join('');
 }
+const recus = ep => ep.recuAt ? `<p class="petit">Liste reçue de l’${esc(ep.asa || 'association organisatrice')} le ${M.dateFr(ep.recuAt)} à ${heure(ep.recuAt)}</p>` : '';
 function ecranListe() {
   const ep = epreuve();
   if (!ep) return enTete('liste') + `<main class="page"><div class="carte vide"><h2>Aucune épreuve en cours</h2><p>${estAdmin() ? 'Créez ou choisissez l’épreuve dans « Gestion ».' : 'L’administrateur doit d’abord choisir l’épreuve du jour.'}</p>${estAdmin() ? '<button class="b bleu" data-a="page" data-p="gestion">Ouvrir la gestion</button>' : ''}</div></main>`;
   if (!D.engages || !D.controles) return enTete('liste') + '<main class="page"><p class="vide">Chargement de la liste…</p></main>';
-  const n = { tous: D.engages.length, todo: 0, cours: 0, fait: 0, nc: 0 };
-  D.engages.forEach(e => { const x = M.etatControle(controleDe(e)).e; n[x === 'ok' || x === 'av' ? 'fait' : x]++; });
+  const n = { tous: visibles().length, todo: 0, cours: 0, fait: 0, nc: 0 };
+  visibles().forEach(e => { const x = M.etatControle(controleDe(e)).e; n[x === 'ok' || x === 'av' ? 'fait' : x]++; });
   const f = (k, t) => `<button class="filtre ${S.filtre === k ? 'ici' : ''} ${k === 'nc' && n.nc ? 'rouge' : ''}" data-a="filtre" data-f="${k}" aria-pressed="${S.filtre === k}">${t} · ${n[k]}</button>`;
   return enTete('liste') + `<main class="page">
-  <div class="titre"><div><div class="sur">Épreuve en cours</div><h1>${esc(ep.nom)} · ${M.dateFr(ep.date)}</h1></div><span id="reseau"></span></div>
+  <div class="titre"><div><div class="sur">Épreuve en cours</div><h1>${esc(ep.nom)} · ${M.dateFr(ep.date)}</h1>${recus(ep)}</div><span id="reseau"></span></div>
   <div class="outils"><input id="q" type="search" aria-label="Rechercher" placeholder="N°, pilote, immatriculation, marque…" value="${esc(S.q)}">${f('tous', 'Tous')}${f('todo', 'À contrôler')}${f('cours', 'En cours')}${f('fait', 'Contrôlés')}${f('nc', 'Non conformes')}<button class="b bleu" data-a="horsliste">+ Véhicule hors liste</button></div>
   ${S.form === 'horsliste' ? formHorsListe() : ''}
   <div class="table"><div class="ligne entete"><span>N°</span><span>Pilote</span><span class="v">Véhicule</span><span class="im">Immat.</span><span class="li">Licence</span><span>Contrôle technique</span></div><div id="lignes">${lignes()}</div></div>
-  <p class="petit">Touchez une ligne pour ouvrir le passeport technique. Une fiche ouverte par un commissaire apparaît « En cours » chez l’autre. · Version ${VERSION_OUTIL}</p></main>`;
+  <p class="petit">Touchez une ligne pour ouvrir le passeport technique. Une fiche ouverte par un commissaire apparaît « En cours » chez l’autre. · Version ${VERSION_OUTIL}</p>
+  <div class="finir"><span>Vous avez terminé ? Déconnectez-vous, pour que le commissaire suivant se connecte avec son propre compte.</span><button class="b" data-a="sortir">Me déconnecter (${esc(S.moi.nom)})</button></div></main>`;
 }
 const champ = (k, t, d, opt) => `<label class="champ ${(opt || {}).large ? 'large' : ''}"><span>${t}</span><input id="f-${k}" data-b="${k}" value="${esc(val(k, d))}" ${(opt || {}).num ? 'inputmode="numeric"' : ''} ${(opt || {}).type ? `type="${opt.type}"` : 'type="text"'} autocomplete="off"></label>`;
 const choix = (k, t, l, d) => `<label class="champ"><span>${t}</span><select id="f-${k}" data-b="${k}">${l.map(([v, x]) => `<option value="${esc(v)}" ${String(val(k, d)) === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
@@ -193,11 +197,33 @@ function blocPermis(e, c, edit) {
 // Sous un point bloquant : la décision prise, ou l'accès à la concertation
 function zoneBlocage(e, c, cle, bloque) {
   const d = M.decision(c, cle), leve = d && !/nc|absent/.test(d.etat);
-  const txt = d ? `<p class="decis ${leve ? 'leve' : ''}"><b>${leve ? 'Départ autorisé en concertation' : 'Refus maintenu en concertation'}</b> · ${esc(d.solution)}<br><span>${esc(d.participants.join(', '))} · ${heure(d.at)}</span></p>` : '';
+  const txt = d ? (d.erreur ? `<p class="decis leve"><b>Refus saisi par erreur, corrigé</b>${d.solution === 'Refus saisi par erreur' ? '' : ' · ' + esc(d.solution)}<br><span>${esc(d.par.nom)} · ${heure(d.at)}</span></p>`
+    : `<p class="decis ${leve ? 'leve' : ''}"><b>${leve ? 'Départ autorisé en concertation' : 'Refus maintenu en concertation'}</b> · ${esc(d.solution)}<br><span>${esc(d.participants.join(', '))} · ${heure(d.at)}</span></p>`) : '';
   if (!bloque || leve) return txt;
-  if (cle === 'permis' && !reglages().permisLevable) return txt + '<p class="petit rouge"><b>Départ refusé</b> tant que le permis n’est pas présenté.</p>';
-  return txt + `<button class="b rougeb" data-a="concerter" data-p="${cle}">Départ refusé · ouvrir la concertation</button>`;
+  const signe = (c.signatures || []).length > 0, peut = M.refusCorrigeable(c, cle) && (signe || (modifiable(c) && cle !== 'permis'));
+  if (S.form === 'erreur-' + cle && peut) return txt + formErreur(c, cle);
+  const err = peut ? `<button class="b" data-a="erreur" data-p="${cle}">Saisi par erreur : corriger</button>` : '';
+  if (cle === 'permis' && !reglages().permisLevable) return txt + '<p class="petit rouge"><b>Départ refusé</b> tant que le permis n’est pas présenté.</p>' + err;
+  return txt + `<div class="actions g"><button class="b rougeb" data-a="concerter" data-p="${cle}">Départ refusé · ouvrir la concertation</button>${err}</div>`;
 }
+function formErreur(c, cle) {
+  const permis = cle === 'permis', et = val('eet', ''), o = permis ? {} : (c.points || {})[cle] || {};
+  const bt = (k, x, cl) => `<button class="et ${et === k ? cl : ''}" data-a="eet" data-s="${k}" aria-pressed="${et === k}">${x}</button>`;
+  return `<div class="form"><b>${permis ? 'Le permis avait bien été présenté ?' : 'Quel est le véritable état de ce point ?'}</b><p class="petit">Seulement si le refus a été touché par erreur. Pour un vrai défaut réparé depuis, passez par la concertation. La correction reste notée à votre nom${(c.signatures || []).length ? ', et le pilote signe de nouveau' : ''}.</p>
+  <div class="ets">${bt('ok', permis ? 'Oui, présenté' : 'Contrôlé', 'e-ok')}${permis ? '' : bt('av', 'À vérifier la prochaine fois', 'e-av')}</div>
+  ${et === 'av' ? `<label class="champ"><span>Remarque (obligatoire)</span><textarea id="f-enote" data-b="enote" rows="2">${esc(val('enote', o.note))}</textarea></label>` : ''}
+  <div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="erreurok" data-p="${cle}">Corriger</button></div></div>`;
+}
+// Trace d'un refus corrigé avant la signature
+const traceErreur = (c, cle) => (c.erreurs || []).filter(x => x.point === cle).map(x => `<div class="petit">Refus saisi par erreur${x.note ? ' (« ' + esc(x.note) + ' »)' : ''}, corrigé par ${esc(x.par.nom)} à ${heure(x.at)}</div>`).join('');
+// Photos d'un point : vignettes, et ajout tant que le passeport n'est pas signé
+const cheminPhoto = (c, x) => 'ct_photos/' + c.id + '/' + x.id + '.jpg';
+function photosPoint(c, cle, edit) {
+  const l = (c.photos || []).filter(x => x.point === cle);
+  if (!l.length && !edit) return '';
+  return `<div class="photos">${l.map(x => `<button class="vign" data-a="voirphoto" data-c="${esc(c.id)}" data-id="${esc(x.id)}" aria-label="Agrandir la photo">${vignette(cheminPhoto(c, x))}</button>`).join('')}${edit && l.length < 3 ? `<button class="b" data-a="photo" data-p="${cle}">+ Photo</button>` : ''}</div>`;
+}
+const vignette = ch => { const u = Base.photos.adresse(ch, donneesChangees); return u ? `<img src="${esc(u)}" alt="">` : '<span>Photo en cours d’envoi</span>'; };
 function ecranFiche(e) {
   const c = controleDe(e);
   if (!c) return enTeteFiche('Liste de l’épreuve', 'liste', 'Passeport technique', '') + '<main class="page"><p class="vide">Ouverture de la fiche…</p></main>';
@@ -211,18 +237,18 @@ function ecranFiche(e) {
     const saisie = (s === 'av' || s === 'nc') && !verrou;
     const rappels = prec.map(y => [y, M.etatPoint(y, p.id)]).filter(z => z[1].s && z[1].s !== 'ok');
     return `<div class="point ${exige ? (x.s === 'nc' ? 'fnc' : x.s === 'av' ? 'fav' : '') : 'fna'}" id="${p.id}"><span class="mono num">${i}</span>
-    <div class="tx"><div>${esc(p.t)}</div>${rappels.map(z => `<div class="rappel">${M.dateFr(z[0].epreuve.date)} : ${esc(z[1].note)}</div>`).join('')}${o.note && !saisie ? `<div class="note ${s}">Remarque : ${esc(o.note)}</div>` : ''}</div>
+    <div class="tx"><div>${esc(p.t)}</div>${rappels.map(z => `<div class="rappel">${M.dateFr(z[0].epreuve.date)} : ${esc(z[1].note)}</div>${photosPoint(z[0], p.id)}`).join('')}${o.note && !saisie ? `<div class="note ${s}">Remarque : ${esc(o.note)}</div>` : ''}${traceErreur(c, p.id)}</div>
     ${exige ? `<div class="ets">${bt('ok', 'Contrôlé', 'e-ok')}${bt('av', 'À vérifier', 'e-av')}${bt('nc', 'Non conforme', 'e-nc')}</div>` : '<div class="na">Non exigée : titre de participation</div>'}
     ${hp(prec[0], p.id)}${hp(prec[1], p.id)}
-    ${saisie ? `<div class="rem"><label for="r-${p.id}">Remarque (obligatoire)</label><textarea id="r-${p.id}" rows="2" data-b="r-${p.id}" data-note="${p.id}" placeholder="${s === 'nc' ? 'Ce qui interdit le départ' : 'Ce qui est à corriger pour la prochaine fois'}">${esc(val('r-' + p.id, o.note))}</textarea>${s === 'nc' ? `<button class="b rougeb" data-a="fixer" data-p="${p.id}">Enregistrer le refus de départ</button><span class="petit">Une fois enregistré, il ne se lève qu’en concertation.</span>` : ''}</div>` : ''}
-    ${s === 'nc' && (o.fixe || x.decision || b.signe) ? `<div class="rem">${zoneBlocage(e, c, p.id, true)}</div>` : ''}</div>`;
+    ${saisie ? `<div class="rem"><label for="r-${p.id}">Remarque (obligatoire)</label><textarea id="r-${p.id}" rows="2" data-b="r-${p.id}" data-note="${p.id}" placeholder="${s === 'nc' ? 'Ce qui interdit le départ' : 'Ce qui est à corriger pour la prochaine fois'}">${esc(val('r-' + p.id, o.note))}</textarea>${s === 'nc' ? `<button class="b rougeb" data-a="fixer" data-p="${p.id}">Enregistrer le refus de départ</button><span class="petit">Une fois enregistré, il se lève en concertation.</span>` : ''}</div>` : ''}
+    ${s === 'nc' && (o.fixe || x.decision || b.signe) ? `<div class="rem">${zoneBlocage(e, c, p.id, true)}</div>` : ''}${s === 'av' || s === 'nc' ? `<div class="rem">${photosPoint(c, p.id, edit)}</div>` : ''}</div>`;
   };
   let i = 0;
   const etat = M.etatControle(c);
   return enTeteFiche('Liste de l’épreuve', 'liste', 'Passeport technique', `${esc(ep.nom)} · ${M.dateFr(ep.date)} · <b>${esc(S.moi.nom)}</b>`) + `<main class="page fiche">
   ${autre ? `<div class="avis">Fiche ouverte par <b>${esc(c.ouvertPar.nom)}</b> à ${heure(c.ouvertPar.at)}. Vous la consultez sans pouvoir la modifier.<button class="b bleu" data-a="reprendre">Reprendre cette fiche</button></div>` : ''}
-  ${b.signe ? `<div class="avis ${etat.e === 'nc' ? 'anc' : b.aResigner ? '' : 'aok'}">${etat.e === 'nc' ? '<b>Départ refusé.</b> Passeport signé : seule une concertation peut lever un point bloquant.' : b.aResigner ? '<b>Nouvelle signature du pilote attendue</b> après la concertation.' : `Passeport signé à ${heure(c.signatures[c.signatures.length - 1].at)}. Il n’est plus modifiable.`}</div>` : ''}
-  <section class="carte ident"><div class="qui"><span class="gros">${esc(e.n) || '—'}</span><div><h1>${esc(M.nomPilote(e))}</h1><span>${c.licence === 'jour' ? 'Titre de participation (licence à la journée)' : c.licence === 'annee' ? 'Licence à l’année' : 'Licence à préciser'}${e.asa ? ' · ' + esc(e.asa) : ''}${e.horsListe ? ' · hors liste' : ''}</span></div></div>
+  ${b.signe ? `<div class="avis ${etat.e === 'nc' ? 'anc' : b.aResigner ? '' : 'aok'}">${etat.e === 'nc' ? '<b>Départ refusé.</b> Passeport signé : un point bloquant se lève en concertation.' : b.aResigner ? '<b>Nouvelle signature du pilote attendue</b> : une décision a été ajoutée au passeport.' : `Passeport signé à ${heure(c.signatures[c.signatures.length - 1].at)}. Il n’est plus modifiable.`}</div>` : ''}
+  <section class="carte ident"><div class="qui"><span class="gros">${esc(e.n) || '—'}</span><div><h1>${esc(M.nomPilote(e))}</h1><span>${c.licence === 'jour' ? 'Titre de participation (licence à la journée)' : c.licence === 'annee' ? 'Licence à l’année' : 'Licence à préciser'}${e.asa ? ' · ' + esc(e.asa) : ''}${e.horsListe ? ' · hors liste' : ''}${e.annule ? ' · <b class="rouge">engagement annulé</b>' : ''}</span></div></div>
   <div class="actions">${edit ? '<button class="b" data-a="formv" data-f="autre">Changer de véhicule</button><button class="b" data-a="formv" data-f="infos">Modifier les informations</button>' : b.signe ? '<button class="b" data-a="formv" data-f="autre">Contrôler un autre véhicule</button>' : ''}</div>
   <div class="infos">${info('Immatriculation', v.immat)}${info('Marque', v.marque)}${info('Modèle', v.modele)}${info('Cylindrée', v.cylindree ? cyl(v.cylindree) : '')}${info('Suralimentation', v.turbo ? 'Oui' : 'Non')}${info('Carburant', v.carburant)}${info('Catégorie', v.categorie)}${info('Contrôles précédents', String(M.precedents(historique(c.immatN), c).length))}</div>
   ${S.form === 'infos' || S.form === 'autre' ? `<div class="form"><h2>${S.form === 'autre' ? 'Nouveau véhicule' : 'Corriger les informations'}</h2>${S.form === 'autre' ? `<p class="petit">${b.signe ? 'Le passeport signé est conservé ; un nouveau contrôle complet est ouvert.' : 'Les points déjà saisis sur la voiture seront remis à zéro. L’équipement du pilote et le permis sont gardés.'}</p>` : ''}<div class="grille">${S.form === 'infos' ? choix('licence', 'Licence', [['', 'À préciser'], ['annee', 'Année'], ['jour', 'Journée (titre de participation)']], c.licence) : ''}${champsVehicule(S.form === 'infos' ? v : {})}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="vehiculeok">Enregistrer</button></div></div>` : ''}</section>
@@ -263,17 +289,17 @@ function ecranSignature(e) {
 function ecranGestion() {
   const r = reglages();
   return enTete('gestion') + `<main class="page deux"><div class="pile"><section class="carte col"><h2>Épreuve du jour</h2>
-  ${D.epreuves.map(e => `<div class="rang"><div><b>${esc(e.nom)}</b><span>${M.dateFr(e.date)} · ${esc(e.lieu)}${e.essai ? ' · essai' : ''}</span></div>${e.id === r.epreuve ? '<em class="puce p-ok">En cours</em>' : `<button class="b" data-a="choisir" data-id="${esc(e.id)}">Choisir</button>`}</div>`).join('') || '<p class="petit">Aucune épreuve enregistrée.</p>'}
+  ${D.epreuves.map(e => `<div class="rang"><div><b>${esc(e.nom)}</b><span>${M.dateFr(e.date)} · ${esc(e.lieu)}${e.essai ? ' · essai' : ''}${e.recuAt ? ' · liste reçue de l’' + esc(e.asa || 'association') : ''}</span></div>${e.id === r.epreuve ? '<em class="puce p-ok">En cours</em>' : `<button class="b" data-a="choisir" data-id="${esc(e.id)}">Choisir</button>`}</div>`).join('') || '<p class="petit">Aucune épreuve enregistrée.</p>'}
   ${S.form === 'epreuve' ? `<div class="form"><div class="grille g2">${champ('enom', 'Nom', '', { large: 1 })}${champ('edate', 'Date', '', { type: 'date' })}${champ('elieu', 'Lieu')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="creerepreuve">Créer et choisir</button></div></div>` : `<div class="actions g"><button class="b bleu" data-a="formu" data-f="epreuve">+ Nouvelle épreuve</button><button class="b" data-a="charger">Charger une épreuve d’essai</button></div>`}
-  <p class="petit">La liste des engagés viendra automatiquement de l’engagement en ligne (prochaine étape). D’ici là, les véhicules s’ajoutent avec « + Véhicule hors liste ».</p></section>
+  <p class="petit">Une épreuve engagée en ligne par l’ASAT arrive ici avec sa liste, dès que l’association a activé l’envoi : il reste à la choisir. Les autres véhicules s’ajoutent avec « + Véhicule hors liste ».</p></section>
   <section class="carte col"><h2>Fonctionnement</h2>
   <label class="part"><input type="checkbox" data-reg="essai" ${r.essai ? 'checked' : ''}>Mode essai <span>les contrôles sont marqués « essai » et effaçables</span></label>
-  <label class="part"><input type="checkbox" data-reg="permisLevable" ${r.permisLevable ? 'checked' : ''}>Permis non présenté : levée possible en concertation <span>à confirmer par la Ligue (règlement de la FFSA)</span></label>
+  <label class="part"><input type="checkbox" data-reg="permisLevable" ${r.permisLevable ? 'checked' : ''}>Permis non présenté : oubli de bonne foi examiné en concertation <span>décoché : le départ reste refusé tant que le permis n’est pas présenté</span></label>
   <button class="b rougec" data-a="purger">Effacer les essais de l’épreuve en cours</button></section></div>
   <section class="carte col"><h2>Commissaires habilités</h2>
   ${D.habilites.map(h => `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${esc(h.id)}</span></div><em class="puce p-todo">${h.actif ? (h.role === 'admin' ? 'Administrateur' : 'Commissaire') : 'Retiré'}</em>${h.id === S.moi.email ? '' : `<button class="b" data-a="habil" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button>`}</div>`).join('')}
   ${S.form === 'habil' ? `<div class="form"><div class="grille g2">${champ('hmail', 'Adresse du compte Google', '', { large: 1, type: 'email' })}${champ('hnom', 'Nom affiché')}${choix('hrole', 'Rôle', [['commissaire', 'Commissaire'], ['admin', 'Administrateur']], 'commissaire')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="ajouthabil">Enregistrer</button></div></div>` : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="habil">+ Ajouter</button></div>'}
-  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. Seuls les commissaires habilités voient les numéros de permis.</p>
+  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. Chaque commissaire se connecte avec son propre compte Google : son nom figure sur les passeports. Seuls les commissaires habilités voient les numéros de permis.</p>
   <h2>Modèle de fiche</h2><p class="petit">${esc(M.FICHE_2026.nom)}, ${M.tousPoints(M.FICHE_2026).length} points. Chaque passeport garde sa formulation. La modification du modèle ici est prévue à l’étape suivante.</p></section></main>`;
 }
 
@@ -319,6 +345,19 @@ const suiviSig = new ResizeObserver(() => { const cv = $('#sig'); if (!cv || !vu
 const traceSvg = () => { const { l, k, dx, dy } = vueSig, z = 1000 / l; return traits.map(t => t.map((p, i) => (i ? 'L' : 'M') + Math.round((p[0] * k + dx) * z) + ' ' + Math.round((p[1] * k + dy) * z)).join('')).join(''); };
 const longueur = () => traits.reduce((s, t) => s + t.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - t[i][0], p[1] - t[i][1]), 0), 0);
 
+// ---------- Photos : réduites à 1 600 points et débarrassées de leurs informations cachées (lieu de prise de vue…) avant tout envoi
+function prendrePhoto(suite) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment'); i.hidden = true; document.body.appendChild(i);
+  i.oncancel = () => i.remove();
+  i.onchange = () => { const f = i.files[0]; i.remove(); if (!f) return; reduire(f).then(suite).catch(() => message('Photo illisible.', true)); };
+  i.click();
+}
+function reduire(f) {
+  return new Promise((ok, non) => { const im = new Image(), u = URL.createObjectURL(f); im.onerror = non; im.onload = () => {
+    const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(u); cv.toBlob(b => b ? ok(b) : non(), 'image/jpeg', 0.75); }; im.src = u; });
+}
+
 // ---------- Actions
 const courant = () => { const e = engage(route()[1]); return { e, c: controleDe(e) }; };
 function concerter(etat) {
@@ -336,7 +375,7 @@ function concerter(etat) {
 const sansCorrection = (e, c) => e.permisCorrige ? [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { permisCorrige: null } }] : [];
 const A = {
   entrer() { Base.connecter().catch(e => { if (!/popup-closed|cancelled/.test(e.code || '')) message('Connexion impossible : ' + (e.code || e.message), true); }); },
-  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies attendent encore le réseau : restez connecté jusqu’à leur envoi.', true); demander('Se déconnecter de cet iPad ?', 'Se déconnecter', () => Base.deconnecter()); },
+  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : restez connecté jusqu’à ce que la liste affiche « Tout est enregistré ».', true); demander('Se déconnecter de cet iPad ?', 'Se déconnecter', () => Base.deconnecter()); },
   page(b) { aller(...(b.dataset.p ? [b.dataset.p] : [])); },
   liste() { const { e, c } = courant(); if (e) rendreFiche(e, c); aller(); },
   fiche() { aller('fiche', route()[1]); },
@@ -358,8 +397,8 @@ const A = {
     if (dbl) demander(`${M.nomPilote(dbl)} (n° ${dbl.n || '—'}) est déjà dans la liste avec ce numéro ou cette immatriculation. Ajouter quand même ?`, 'Ajouter', ajout); else ajout();
   },
   reprendre() { const { e, c } = courant(); demander(`Reprendre la fiche ouverte par ${c.ouvertPar.nom} ? Elle ne sera plus modifiable sur son iPad.`, 'Reprendre', () => majControle(e, c, { ouvertPar: { ...qui(), at: maintenant() } }).catch(() => {})); },
-  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); if (s !== 'ok') setTimeout(() => { const t = $('#r-' + id); if (t) t.focus({ preventScroll: true }); }, 150); },
-  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); },
+  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); if (s !== 'ok') setTimeout(() => { const t = $('#r-' + id); if (t && !frappe()) t.focus({ preventScroll: true }); }, 150); },
+  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); if (document.activeElement) document.activeElement.blur(); delete S.b['r-' + id]; rendre(); },
   permis(b) { const { e, c } = courant(), s = b.dataset.s; if (s === 'corrige') { S.form = 'permis'; S.b = {}; rendre(); return; } S.form = null; S.b = {}; if ((c.permis || {}).s !== s) majControle(e, c, { permis: { s, par: S.moi.nom, at: maintenant() } }, sansCorrection(e, c)).catch(() => {}); rendre(); },
   permisok() {
     const { e, c } = courant(), a = e.permisCorrige || e.permis || {}, num = val('pnum', a.num).trim(); if (!num) return message('Le numéro du permis est nécessaire.', true);
@@ -375,9 +414,29 @@ const A = {
     // Voiture déjà signée, refusée ou passée en concertation : son contrôle est conservé et un autre est ouvert
     if (autre && M.aGarder(c)) { creerControle(e, (e.rang || 1) + 1, v, (c.signatures || []).length ? null : { points: pts, permis: c.permis || {} }).catch(() => {}); window.scrollTo(0, 0); return; }
     const d = { vehicule: v, immatN: M.normImmat(v.immat), licence: lic }; if (autre) d.points = pts;
-    majControle(e, c, d, [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { vehicule: v, licence: lic } }]).catch(() => {}); rendre();
+    majControle(e, c, d, [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { vehicule: v, licence: lic, vehiculeModifie: true } }]).catch(() => {}); rendre();
   },
   manque() { const { c } = courant(), m = M.bilan(c).manque[0]; if (m) { const el = $('#' + m.point); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('vise'); setTimeout(() => el.classList.remove('vise'), 1800); } },
+  erreur(b) { S.form = 'erreur-' + b.dataset.p; S.b = {}; rendre(); },
+  eet(b) { S.b.eet = b.dataset.s; rendre(); },
+  erreurok(b) {
+    const { e, c } = courant(), cle = b.dataset.p, et = val('eet', ''); if (!et) return message('Choisissez le véritable état.', true);
+    const d = M.corrigerRefus(c, cle, et, val('enote', ((c.points || {})[cle] || {}).note), qui(), maintenant()); if (!d) return message('La remarque est obligatoire.', true);
+    S.form = null; S.b = {}; majControle(e, c, d).catch(() => {}); rendre(); message('Refus corrigé.');
+  },
+  photo(b) { const { e, c } = courant(), point = b.dataset.p; prendrePhoto(blob => {
+    const x = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), point, par: S.moi.nom, at: maintenant() }, c2 = controleDe(e);
+    if (!c2 || c2.id !== c.id || !modifiable(c2)) return message('La fiche n’est plus modifiable : photo non ajoutée.', true);
+    Base.photos.deposer(cheminPhoto(c, x), blob).then(() => { majControle(e, c2, { photos: { __ajout: x } }).catch(() => {}); rendre(); }).catch(() => message('Photo impossible à garder sur cet appareil (mémoire pleine ?).', true));
+  }); },
+  voirphoto(b) {
+    const { e, c } = courant(), t = [c].concat(historique(c.immatN)).find(x => x.id === b.dataset.c), x = t && (t.photos || []).find(y => y.id === b.dataset.id); if (!x) return;
+    const u = Base.photos.adresse(cheminPhoto(t, x), () => {}); if (!u) return message('Cette photo n’est pas encore arrivée de l’autre iPad.');
+    const d = $('#question'), sup = t.id === c.id && modifiable(c);
+    d.innerHTML = `<img class="grande" src="${esc(u)}" alt="Photo du point contrôlé"><p class="petit">${esc(x.par)} · ${M.dateFr(x.at)} à ${heure(x.at)}</p><div class="actions">${sup ? '<button class="b rougec" id="suppr">Supprimer</button>' : ''}<button class="b bleu" id="non">Fermer</button></div>`;
+    $('#non').onclick = () => d.close(); if (sup) $('#suppr').onclick = () => { d.close(); majControle(e, c, { photos: c.photos.filter(y => y.id !== x.id) }).catch(() => {}); Base.photos.supprimer(cheminPhoto(c, x)); rendre(); };
+    d.showModal();
+  },
   concerter(b) { aller('fiche', route()[1], 'concertation', b.dataset.p); },
   cetat(b) { S.b.etat = b.dataset.s; rendre(); },
   autoriser() { concerter(val('etat', '')); },
@@ -398,7 +457,7 @@ const A = {
   purger() {
     const l = (D.controles || []).filter(c => c.essai), h = (D.engages || []).filter(e => e.essai), ep = epreuve(); if (!ep || !(l.length + h.length)) return message('Aucun essai à effacer.');
     const p = 'ct_epreuves/' + ep.id, ids = new Set(l.map(c => c.engage).concat(h.map(e => e.id)));
-    demander(`Effacer définitivement ${l.length} contrôle(s) d’essai et ${h.length} engagé(s) d’essai de « ${ep.nom} » ? Les contrôles réels sont conservés.`, 'Effacer', () => ecrire(l.map(c => ({ op: 'sup', p: pC(c) })).concat(h.map(e => ({ op: 'sup', p: p + '/engages/' + e.id })), [...ids].map(i => ({ op: 'sup', p: p + '/resume/' + i })))).then(() => message('Essais effacés.')).catch(() => {}));
+    demander(`Effacer définitivement ${l.length} contrôle(s) d’essai et ${h.length} engagé(s) d’essai de « ${ep.nom} » ? Les contrôles réels sont conservés.`, 'Effacer', () => Promise.all(l.flatMap(c => (c.photos || []).map(x => Base.photos.supprimer(cheminPhoto(c, x))))).then(() => ecrire(l.map(c => ({ op: 'sup', p: pC(c) })).concat(h.map(e => ({ op: 'sup', p: p + '/engages/' + e.id })), [...ids].map(i => ({ op: 'sup', p: p + '/resume/' + i }))))).then(() => message('Essais effacés.')).catch(() => {}));
   },
   ajouthabil() { const m = val('hmail').trim().toLowerCase(), nom = val('hnom').trim(); if (!/^\S+@\S+\.\S+$/.test(m) || !nom) return message('L’adresse et le nom sont nécessaires.', true); if (D.habilites.some(h => h.id === m)) return message('Cette adresse est déjà dans la liste.', true); S.form = null; ecrire([{ op: 'creer', p: 'ct_habilites/' + m, d: { nom, role: val('hrole', 'commissaire'), actif: true } }]).catch(() => {}); S.b = {}; rendre(); },
   habil(b) { const h = D.habilites.find(x => x.id === b.dataset.id); const f = () => ecrire([{ op: 'maj', p: 'ct_habilites/' + h.id, d: { actif: !h.actif } }]).catch(() => {}); if (h.actif) demander(`Retirer l’habilitation de ${h.nom} ?`, 'Retirer', f); else f(); }

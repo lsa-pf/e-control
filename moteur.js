@@ -68,6 +68,20 @@
     return d && !(p.at > d.at) ? d.etat : (p.s || '');
   }
 
+  // Refus de départ saisi par erreur : se corrige sans concertation, tant qu'aucune concertation n'a eu lieu sur ce point.
+  // Avant la signature, le point reprend son vrai état ; après, la correction s'ajoute et le pilote signe de nouveau.
+  // Dans les deux cas, une trace reste : ce qui avait été saisi, qui a corrigé et quand.
+  const refusCorrigeable = (c, cle) => !decision(c, cle) && (cle === 'permis' ? (c.permis || {}).s === 'absent' : ((c.points || {})[cle] || {}).s === 'nc');
+  function corrigerRefus(c, cle, etat, note, qui, quand) {
+    if (!refusCorrigeable(c, cle) || !['ok', 'av'].includes(etat) || (etat === 'av' && !String(note || '').trim())) return null;
+    const texte = etat === 'av' ? String(note).trim() : '';
+    if ((c.signatures || []).length) return { decisions: { __ajout: { point: cle, etat, solution: texte || 'Refus saisi par erreur', erreur: true, participants: [qui.nom], par: qui, at: quand } } };
+    const o = cle === 'permis' ? c.permis : c.points[cle], trace = { erreurs: { __ajout: { point: cle, note: o.note || '', saisi: o.par || '', saisiAt: o.at || '', par: qui, at: quand } } };
+    const p = { s: etat, par: qui.nom, at: quand }; if (texte) p.note = texte;
+    trace[cle === 'permis' ? 'permis' : 'points.' + cle] = p;
+    return trace;
+  }
+
   // Bilan d'un contrôle : comptes, points bloquants et ce qui manque avant la signature
   function bilan(c) {
     const r = { total: 0, vus: 0, ok: 0, av: 0, nc: 0, na: 0, bloquants: [], aVerifier: [], manque: [], permis: etatPermis(c) };
@@ -127,7 +141,7 @@
     };
   }
   // Refus de départ enregistré ou concertation tenue : à garder dans l'historique, même sans signature
-  const aGarder = c => (c.signatures || []).length > 0 || (c.decisions || []).length > 0 || Object.values(c.points || {}).some(p => p.s === 'nc');
+  const aGarder = c => (c.signatures || []).length > 0 || (c.decisions || []).some(d => !d.erreur) || Object.values(c.points || {}).some(p => p.s === 'nc');
   // Contrôles précédents du même véhicule : à garder, antérieurs à celui-ci, du plus récent au plus ancien
   function precedents(liste, c) {
     return liste.filter(x => x.id !== c.id && aGarder(x) && x.immatN && x.immatN === c.immatN
@@ -135,6 +149,6 @@
   }
   const ordreNumero = (a, b) => (parseInt(a.n, 10) || 1e9) - (parseInt(b.n, 10) || 1e9) || nomPilote(a).localeCompare(nomPilote(b), 'fr');
 
-  const M = { FICHE_2026, normImmat, slug, cherche, dateFr, nomPilote, idControle, tousPoints, exige, decision, etatPoint, etatPermis, bilan, etatControle, libelleEtat, resume, nouveauControle, aGarder, precedents, ordreNumero };
+  const M = { FICHE_2026, normImmat, slug, cherche, dateFr, nomPilote, idControle, tousPoints, exige, decision, etatPoint, etatPermis, bilan, etatControle, libelleEtat, resume, nouveauControle, refusCorrigeable, corrigerRefus, aGarder, precedents, ordreNumero };
   if (typeof module !== 'undefined' && module.exports) module.exports = M; else racine.Moteur = M;
 })(typeof window !== 'undefined' ? window : globalThis);

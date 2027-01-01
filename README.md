@@ -12,4 +12,5 @@ Adresse : https://e-control.lsa-pf.org. Démonstration sans compte : https://e-c
 | `sw.js` | Ouverture sans réseau. Changer `VERSION` à chaque mise en ligne, ainsi que les `?v=` de `sw.js` et `index.html` et `VERSION_OUTIL` dans `app.js` (un essai le vérifie) |
 
 Essais du moteur : `node --test tests/moteur.test.js`.
+Règles Storage (photos) : `storage-pc-course-20261231.rules`, sur le Drive de la Ligue, à publier dans la console Firebase.
 Les règles Firestore sont celles, communes, de la base du PC course ; elles se publient dans la console Firebase.
