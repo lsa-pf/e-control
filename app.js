@@ -1,7 +1,7 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
-const VERSION_OUTIL = 6; // affichée sous la liste ; la même que dans sw.js et index.html
+const VERSION_OUTIL = 7; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
 const S = { moi: null, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
@@ -373,9 +373,17 @@ function concerter(etat) {
 }
 // Le permis n'est plus « corrigé » : les données de l'engagement s'affichent de nouveau
 const sansCorrection = (e, c) => e.permisCorrige ? [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { permisCorrige: null } }] : [];
+// Ferme les sessions Google du navigateur, puis propose un lien de retour vers e-Control
+const SORTIE_GOOGLE = 'https://accounts.google.com/Logout?hl=fr&continue=' + encodeURIComponent('https://appengine.google.com/_ah/logout?continue=' + location.origin + '/');
 const A = {
   entrer() { Base.connecter().catch(e => { if (!/popup-closed|cancelled/.test(e.code || '')) message('Connexion impossible : ' + (e.code || e.message), true); }); },
-  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : restez connecté jusqu’à ce que la liste affiche « Tout est enregistré ».', true); demander('Se déconnecter de cet iPad ?', 'Se déconnecter', () => Base.deconnecter()); },
+  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : restez connecté jusqu’à ce que la liste affiche « Tout est enregistré ».', true); 
+    // Sur un iPad partagé, Google garde la session ouverte : sans la fermer aussi, le suivant pourrait reprendre ce compte d'un simple appui.
+    const d = $('#question'); d.innerHTML = `<p><b>Cet iPad est-il partagé ?</b></p><p class="petit">Si oui, fermez aussi votre session Google : sinon, le suivant pourrait rouvrir votre compte, et votre messagerie, sans mot de passe. Toutes les sessions Google ouvertes dans ce navigateur seront fermées.</p>
+      <div class="actions pilees"><button class="b bleu" id="tout">iPad partagé : fermer aussi Google</button><button class="b" id="seul">Mon appareil : quitter e-Control seulement</button><button class="b" id="non">Annuler</button></div>`;
+    $('#non').onclick = () => d.close(); $('#seul').onclick = () => { d.close(); Base.deconnecter(); };
+    $('#tout').onclick = () => { if (!navigator.onLine) return message('Il faut du réseau pour fermer la session Google.', true); d.close(); Base.deconnecter(SORTIE_GOOGLE); };
+    d.showModal(); },
   page(b) { aller(...(b.dataset.p ? [b.dataset.p] : [])); },
   liste() { const { e, c } = courant(); if (e) rendreFiche(e, c); aller(); },
   fiche() { aller('fiche', route()[1]); },
@@ -397,8 +405,8 @@ const A = {
     if (dbl) demander(`${M.nomPilote(dbl)} (n° ${dbl.n || '—'}) est déjà dans la liste avec ce numéro ou cette immatriculation. Ajouter quand même ?`, 'Ajouter', ajout); else ajout();
   },
   reprendre() { const { e, c } = courant(); demander(`Reprendre la fiche ouverte par ${c.ouvertPar.nom} ? Elle ne sera plus modifiable sur son iPad.`, 'Reprendre', () => majControle(e, c, { ouvertPar: { ...qui(), at: maintenant() } }).catch(() => {})); },
-  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); if (s !== 'ok') setTimeout(() => { const t = $('#r-' + id); if (t && !frappe()) t.focus({ preventScroll: true }); }, 150); },
-  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); if (document.activeElement) document.activeElement.blur(); delete S.b['r-' + id]; rendre(); },
+  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); clearTimeout(tCurseur); if (s !== 'ok') tCurseur = setTimeout(() => { const t = $('#r-' + id); if (t && !frappe()) t.focus({ preventScroll: true }); }, 150); },
+  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); clearTimeout(tCurseur); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); if (document.activeElement) document.activeElement.blur(); delete S.b['r-' + id]; rendre(); },
   permis(b) { const { e, c } = courant(), s = b.dataset.s; if (s === 'corrige') { S.form = 'permis'; S.b = {}; rendre(); return; } S.form = null; S.b = {}; if ((c.permis || {}).s !== s) majControle(e, c, { permis: { s, par: S.moi.nom, at: maintenant() } }, sansCorrection(e, c)).catch(() => {}); rendre(); },
   permisok() {
     const { e, c } = courant(), a = e.permisCorrige || e.permis || {}, num = val('pnum', a.num).trim(); if (!num) return message('Le numéro du permis est nécessaire.', true);
@@ -464,7 +472,7 @@ const A = {
 };
 const reglagesNus = () => { const { essai, permisLevable, epreuve: x } = reglages(); return { essai, permisLevable, epreuve: x }; };
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-a]'); if (b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b); });
-let tNote = 0;
+let tNote = 0, tCurseur = 0; // tCurseur : curseur placé dans la remarque après l’appui ; annulé si le refus est enregistré avant
 function noter(t) { clearTimeout(tNote); const { e, c } = courant(), id = t.dataset.note, o = c && (c.points || {})[id]; if (!o || o.s === 'ok' || !modifiable(c) || o.fixe || (o.note || '') === t.value.trim()) return; majControle(e, c, { ['points.' + id + '.note']: t.value.trim() }).catch(() => {}); }
 document.addEventListener('input', ev => {
   const t = ev.target; if (t.id === 'q') { S.q = t.value; $('#lignes').innerHTML = lignes(); return; }
