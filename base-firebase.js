@@ -62,7 +62,7 @@ const Base = {
   surConnexion(cb) { onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, email: String(u.email || '').toLowerCase(), nom: u.displayName || '' } : null)); },
   connecter() { const p = new GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return signInWithPopup(auth, p); },
   // À la déconnexion, la copie locale est effacée : aucun numéro de permis ne reste sur l'iPad.
-  async deconnecter() { await signOut(auth); await terminate(fs); await clearIndexedDbPersistence(fs).catch(() => {}); indexedDB.deleteDatabase(NOM_FILE); location.reload(); },
+  async deconnecter(suite) { await signOut(auth); await terminate(fs); await clearIndexedDbPersistence(fs).catch(() => {}); indexedDB.deleteDatabase(NOM_FILE); if (suite) location.replace(suite); else location.reload(); },
   ecoute(chemin, cb, err) { return onSnapshot(doc(fs, chemin), { includeMetadataChanges: true }, s => cb(s.exists() ? { id: s.id, ...s.data() } : null, meta(s)), err || (() => {})); },
   ecouteListe(col, filtre, cb, err) {
     const c = collection(fs, col), q = filtre ? query(c, where(filtre[0], '==', filtre[1])) : c;

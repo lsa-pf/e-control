@@ -1,7 +1,7 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
-const VERSION_OUTIL = 6; // affichée sous la liste ; la même que dans sw.js et index.html
+const VERSION_OUTIL = 7; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
 const S = { moi: null, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
@@ -373,9 +373,17 @@ function concerter(etat) {
 }
 // Le permis n'est plus « corrigé » : les données de l'engagement s'affichent de nouveau
 const sansCorrection = (e, c) => e.permisCorrige ? [{ op: 'maj', p: 'ct_epreuves/' + c.epreuve.id + '/engages/' + e.id, d: { permisCorrige: null } }] : [];
+// Ferme les sessions Google du navigateur, puis propose un lien de retour vers e-Control
+const SORTIE_GOOGLE = 'https://accounts.google.com/Logout?hl=fr&continue=' + encodeURIComponent('https://appengine.google.com/_ah/logout?continue=' + location.origin + '/');
 const A = {
   entrer() { Base.connecter().catch(e => { if (!/popup-closed|cancelled/.test(e.code || '')) message('Connexion impossible : ' + (e.code || e.message), true); }); },
-  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : restez connecté jusqu’à ce que la liste affiche « Tout est enregistré ».', true); demander('Se déconnecter de cet iPad ?', 'Se déconnecter', () => Base.deconnecter()); },
+  sortir() { if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : restez connecté jusqu’à ce que la liste affiche « Tout est enregistré ».', true); 
+    // Sur un iPad partagé, Google garde la session ouverte : sans la fermer aussi, le suivant pourrait reprendre ce compte d'un simple appui.
+    const d = $('#question'); d.innerHTML = `<p><b>Cet iPad est-il partagé ?</b></p><p class="petit">Si oui, fermez aussi votre session Google : sinon, le suivant pourrait rouvrir votre compte, et votre messagerie, sans mot de passe. Toutes les sessions Google ouvertes dans ce navigateur seront fermées.</p>
+      <div class="actions pilees"><button class="b bleu" id="tout">iPad partagé : fermer aussi Google</button><button class="b" id="seul">Mon appareil : quitter e-Control seulement</button><button class="b" id="non">Annuler</button></div>`;
+    $('#non').onclick = () => d.close(); $('#seul').onclick = () => { d.close(); Base.deconnecter(); };
+    $('#tout').onclick = () => { if (!navigator.onLine) return message('Il faut du réseau pour fermer la session Google.', true); d.close(); Base.deconnecter(SORTIE_GOOGLE); };
+    d.showModal(); },
   page(b) { aller(...(b.dataset.p ? [b.dataset.p] : [])); },
   liste() { const { e, c } = courant(); if (e) rendreFiche(e, c); aller(); },
   fiche() { aller('fiche', route()[1]); },
