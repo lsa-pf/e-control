@@ -67,3 +67,4 @@ dialog{border:0;border-radius:14px;padding:24px;max-width:min(480px,90vw);font-s
 .pts{display:flex;justify-content:center;gap:18px}.pts i{width:18px;height:18px;border-radius:50%;border:2px solid var(--gris2)}.pts i.mis{background:var(--encre);border-color:var(--encre)}
 .clavier{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.clavier button{min-height:66px;border-radius:12px;border:1px solid var(--trait);background:#F7F9FC;font-size:26px;font-weight:600;color:var(--encre);touch-action:manipulation}.clavier button:active{background:var(--trait2)}.clavier .txt{font-size:16px}
 .lien{background:none;border:0;min-height:44px;color:var(--gris2);font-size:14px;text-decoration:underline}
+.col>.form{flex:none}

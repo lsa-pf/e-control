@@ -1,7 +1,7 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
-const VERSION_OUTIL = 8; // affichée sous la liste ; la même que dans sw.js et index.html
+const VERSION_OUTIL = 9; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
 // S.poste : iPad partagé de la Ligue (compte commun) ; S.moi reste vide tant qu'un commissaire n'a pas tapé son code
@@ -66,6 +66,7 @@ window.demarrer = function (base) {
       if (!S.abonne && h && m.attente) return; // habilitation pas encore enregistrée par la base : les lectures seraient refusées
       if (h && h.actif) { const moi = { uid: u.uid, email: u.email, nom: h.nom, role: h.role };
         if (h.role === 'ipad') { if (!S.poste) S.moi = null; S.poste = moi; if (!S.moi) S.acces = 'code'; } else { S.poste = null; S.moi = moi; S.acces = 'ok'; }
+        if (S.abonne) abonnerCodes(); // rôle changé pendant que l'appareil est ouvert
         if (!S.abonne) { S.abonne = true; abonner(); Base.photos.suivre(n => { S.attente.p = n > 0; reseau(); }); Base.photos.envoyer(); } donneesChangees(); return; }
       if (!h && m.cache) return; // réponse locale incomplète : attendre la base
       S.moi = S.poste = null;
@@ -82,9 +83,14 @@ function abonner() {
   Base.ecouteListe('ct_epreuves', null, l => { D.epreuves = l.sort((a, b) => String(b.date).localeCompare(String(a.date))); donneesChangees(); }, err);
   Base.ecouteListe('ct_habilites', null, l => { D.habilites = l.sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); donneesChangees(); }, err);
   // Commissaires à code : noms lus par tous les habilités ; empreintes des codes réservées à l'iPad de la Ligue et à l'administrateur
-  const sansRegles = () => { D.reglesAbsentes = true; D.commissaires = D.commissaires || []; D.codes = D.codes || []; donneesChangees(); };
   Base.ecouteListe('ct_commissaires', null, l => { D.commissaires = l.sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); verifierPoste(); donneesChangees(); }, sansRegles);
-  if (S.poste || estAdmin()) Base.ecouteListe('ct_codes', null, l => { D.codes = l; verifierPoste(); donneesChangees(); }, sansRegles);
+  abonnerCodes();
+}
+const sansRegles = () => { D.reglesAbsentes = true; D.commissaires = D.commissaires || []; D.codes = D.codes || []; donneesChangees(); };
+let codesSuivis = false;
+function abonnerCodes() {
+  if (codesSuivis || !(S.poste || estAdmin())) return; codesSuivis = true;
+  Base.ecouteListe('ct_codes', null, l => { D.codes = l; verifierPoste(); donneesChangees(); }, sansRegles);
 }
 
 // ---------- iPad partagé : un commissaire touche son nom et tape son code. Tout se fait sur l'iPad, donc aussi sans réseau.
@@ -180,7 +186,7 @@ const PUCE = { todo: 'p-todo', cours: 'p-cours', ok: 'p-ok', av: 'p-av', nc: 'p-
 
 // ---------- Écrans
 function ecranCode() {
-  const x = actifs().find(y => y.id === S.qui), pied = '<button class="lien" data-a="sortirposte">Déconnecter cet iPad de la Ligue</button>';
+  const x = actifs().find(y => y.id === S.qui), pied = '<button class="lien" data-a="sortirposte">Déconnecter cet iPad d’e-Control</button>';
   if (!D.commissaires || !D.codes) return `<main class="accueil"><div class="carte">${LOGO}<h1>Ouverture…</h1></div></main>`;
   if (x) return `<main class="accueil"><div class="carte code">${LOGO}<h1>${esc(x.nom)}</h1><p>${S.verifie ? 'Vérification…' : 'Tapez votre code à 4 chiffres'}</p>
     <div class="pts" role="status" aria-label="${S.chiffres.length} chiffre(s) sur 4">${[0, 1, 2, 3].map(i => `<i class="${i < S.chiffres.length ? 'mis' : ''}"></i>`).join('')}</div>
@@ -341,6 +347,8 @@ function ecranSignature(e) {
   <div class="lab">Signature du pilote, « lu et approuvé »</div><div class="cadre"><canvas id="sig" aria-label="Zone de signature"></canvas><span id="aide">Signez au doigt dans le cadre</span></div>
   <div class="actions"><button class="b" data-a="effacer">Effacer</button><button class="b bleu plein" data-a="valider">Valider le contrôle</button></div></section></main>`;
 }
+const ROLES = [['ipad', 'iPad partagé (codes)'], ['commissaire', 'Commissaire'], ['admin', 'Administrateur']];
+const formHabilite = h => `<div class="form"><b>${esc(h.id)}</b><div class="grille g2">${champ('hnom', 'Nom affiché', h.nom)}${choix('hrole', 'Rôle', ROLES, h.role)}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="majhabil" data-id="${esc(h.id)}">Enregistrer</button></div></div>`;
 const formCommissaire = h => `<div class="form"><div class="grille g2">${champ('cnom', 'Nom affiché', h ? h.nom : '')}${champ('ccode', h ? 'Nouveau code (vide : inchangé)' : 'Code à 4 chiffres', '', { num: 1 })}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="comok" data-id="${h ? esc(h.id) : ''}">Enregistrer</button></div></div>`;
 function ecranGestion() {
   const r = reglages();
@@ -356,11 +364,11 @@ function ecranGestion() {
   ${D.reglesAbsentes ? '<p class="petit rouge"><b>Règles Firestore à publier</b> : sans elles, les noms et les codes ne peuvent pas être enregistrés. Publiez-les, puis rouvrez la page.</p>' : ''}
   ${(D.commissaires || []).map(h => S.form === 'com-' + h.id ? formCommissaire(h) : `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${h.actif ? (codeDe(h.id) ? 'Code enregistré' : 'Sans code') : 'Accès retiré'}</span></div><button class="b" data-a="formu" data-f="com-${esc(h.id)}">Nom ou code</button><button class="b" data-a="comactif" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button></div>`).join('') || '<p class="petit">Aucun commissaire enregistré.</p>'}
   ${S.form === 'com-' ? formCommissaire(null) : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="com-">+ Ajouter un commissaire</button></div>'}
-  <p class="petit">Sur l’iPad de la Ligue, chaque commissaire touche son nom et tape son code : son nom figure sur les passeports. Un code n’est jamais affiché ni gardé en clair : s’il est oublié, donnez-en un nouveau.</p>
+  <p class="petit">Sur un iPad partagé, chaque commissaire touche son nom et tape son code : son nom figure sur les passeports. Un code n’est jamais affiché ni gardé en clair : s’il est oublié, donnez-en un nouveau.</p>
   <h2>Comptes Google habilités</h2>
-  ${D.habilites.map(h => `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${esc(h.id)}</span></div><em class="puce p-todo">${h.actif ? ({ admin: 'Administrateur', ipad: 'iPad de la Ligue' }[h.role] || 'Commissaire') : 'Retiré'}</em>${h.id === S.moi.email ? '' : `<button class="b" data-a="habil" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button>`}</div>`).join('')}
-  ${S.form === 'habil' ? `<div class="form"><div class="grille g2">${champ('hmail', 'Adresse du compte Google', '', { large: 1, type: 'email' })}${champ('hnom', 'Nom affiché')}${choix('hrole', 'Rôle', [['ipad', 'iPad de la Ligue (codes)'], ['commissaire', 'Commissaire'], ['admin', 'Administrateur']], 'ipad')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="ajouthabil">Enregistrer</button></div></div>` : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="habil">+ Ajouter</button></div>'}
-  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. L’iPad de la Ligue reste connecté avec un compte qui lui est réservé, sans accès à cette page. Un commissaire peut aussi être habilité avec son compte Google, sur son propre appareil. Seuls les commissaires habilités voient les numéros de permis.</p>
+  ${D.habilites.map(h => S.form === 'hab-' + h.id ? formHabilite(h) : `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${esc(h.id)}</span></div><em class="puce p-todo">${h.actif ? ({ admin: 'Administrateur', ipad: 'iPad partagé' }[h.role] || 'Commissaire') : 'Retiré'}</em>${h.id === S.moi.email ? '' : `<button class="b" data-a="formu" data-f="hab-${esc(h.id)}">Nom ou rôle</button><button class="b" data-a="habil" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button>`}</div>`).join('')}
+  ${S.form === 'habil' ? `<div class="form"><div class="grille g2">${champ('hmail', 'Adresse du compte Google', '', { large: 1, type: 'email' })}${champ('hnom', 'Nom affiché')}${choix('hrole', 'Rôle', ROLES, 'ipad')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="ajouthabil">Enregistrer</button></div></div>` : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="habil">+ Ajouter</button></div>'}
+  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. Un iPad partagé reste connecté avec le compte Google de l’association à qui il appartient, sans accès à cette page : les commissaires s’y identifient par leur code. Un commissaire peut aussi être habilité avec son compte Google, sur son propre appareil. Seuls les commissaires habilités voient les numéros de permis.</p>
   <h2>Modèle de fiche</h2><p class="petit">${esc(M.FICHE_2026.nom)}, ${M.tousPoints(M.FICHE_2026).length} points. Chaque passeport garde sa formulation. La modification du modèle ici est prévue à l’étape suivante.</p></section></main>`;
 }
 
@@ -456,7 +464,7 @@ const A = {
   },
   sortirposte() {
     if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : gardez l’iPad connecté jusqu’au retour du réseau.', true);
-    demander('Déconnecter cet iPad de la Ligue ? Inutile entre deux commissaires. Pour le reconnecter, il faudra du réseau et le mot de passe du compte Google de l’iPad.', 'Déconnecter', () => { memoire.ecrire(MEMOIRE, null); Base.deconnecter(); });
+    demander('Déconnecter cet iPad d’e-Control ? Inutile entre deux commissaires. Pour le reconnecter, il faudra du réseau et le compte Google de l’iPad. Ce compte reste ouvert dans les autres applications.', 'Déconnecter', () => { memoire.ecrire(MEMOIRE, null); Base.deconnecter(); });
   },
   async comok(b) {
     const id = b.dataset.id, h = D.commissaires.find(x => x.id === id), nom = val('cnom', h ? h.nom : '').trim(), code = val('ccode').trim();
@@ -551,6 +559,11 @@ const A = {
     demander(`Effacer définitivement ${l.length} contrôle(s) d’essai et ${h.length} engagé(s) d’essai de « ${ep.nom} » ? Les contrôles réels sont conservés.`, 'Effacer', () => Promise.all(l.flatMap(c => (c.photos || []).map(x => Base.photos.supprimer(cheminPhoto(c, x))))).then(() => ecrire(l.map(c => ({ op: 'sup', p: pC(c) })).concat(h.map(e => ({ op: 'sup', p: p + '/engages/' + e.id })), [...ids].map(i => ({ op: 'sup', p: p + '/resume/' + i }))))).then(() => message('Essais effacés.')).catch(() => {}));
   },
   ajouthabil() { const m = val('hmail').trim().toLowerCase(), nom = val('hnom').trim(); if (!/^\S+@\S+\.\S+$/.test(m) || !nom) return message('L’adresse et le nom sont nécessaires.', true); if (D.habilites.some(h => h.id === m)) return message('Cette adresse est déjà dans la liste.', true); S.form = null; ecrire([{ op: 'creer', p: 'ct_habilites/' + m, d: { nom, role: val('hrole', 'ipad'), actif: true } }]).catch(() => {}); S.b = {}; rendre(); },
+  majhabil(b) {
+    const h = D.habilites.find(x => x.id === b.dataset.id), nom = val('hnom', h.nom).trim(), role = val('hrole', h.role); if (!nom) return message('Le nom est nécessaire.', true);
+    const f = () => { S.form = null; S.b = {}; ecrire([{ op: 'maj', p: 'ct_habilites/' + h.id, d: { nom, role } }]).then(() => message('Compte mis à jour.')).catch(() => {}); rendre(); };
+    if (role === 'admin' && h.role !== 'admin') demander(`Donner l’accès à toute la gestion au compte ${h.id} ?`, 'Donner l’accès', f); else f();
+  },
   habil(b) { const h = D.habilites.find(x => x.id === b.dataset.id); const f = () => ecrire([{ op: 'maj', p: 'ct_habilites/' + h.id, d: { actif: !h.actif } }]).catch(() => {}); if (h.actif) demander(`Retirer l’habilitation de ${h.nom} ?`, 'Retirer', f); else f(); }
 };
 const reglagesNus = () => { const { essai, permisLevable, epreuve: x } = reglages(); return { essai, permisLevable, epreuve: x }; };
