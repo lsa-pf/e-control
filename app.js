@@ -405,8 +405,8 @@ const A = {
     if (dbl) demander(`${M.nomPilote(dbl)} (n° ${dbl.n || '—'}) est déjà dans la liste avec ce numéro ou cette immatriculation. Ajouter quand même ?`, 'Ajouter', ajout); else ajout();
   },
   reprendre() { const { e, c } = courant(); demander(`Reprendre la fiche ouverte par ${c.ouvertPar.nom} ? Elle ne sera plus modifiable sur son iPad.`, 'Reprendre', () => majControle(e, c, { ouvertPar: { ...qui(), at: maintenant() } }).catch(() => {})); },
-  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); if (s !== 'ok') setTimeout(() => { const t = $('#r-' + id); if (t && !frappe()) t.focus({ preventScroll: true }); }, 150); },
-  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); if (document.activeElement) document.activeElement.blur(); delete S.b['r-' + id]; rendre(); },
+  etat(b) { const { e, c } = courant(), id = b.dataset.p, s = b.dataset.s, o = (c.points || {})[id] || {}; if (o.s === s) return; const p = { s, par: S.moi.nom, at: maintenant() }; if (s !== 'ok') p.note = val('r-' + id, o.note).trim(); delete S.b['r-' + id]; majControle(e, c, { ['points.' + id]: p }).catch(() => {}); clearTimeout(tCurseur); if (s !== 'ok') tCurseur = setTimeout(() => { const t = $('#r-' + id); if (t && !frappe()) t.focus({ preventScroll: true }); }, 150); },
+  fixer(b) { const { e, c } = courant(), id = b.dataset.p, note = val('r-' + id, ((c.points || {})[id] || {}).note).trim(); if (!note) return message('Écrivez d’abord la remarque.', true); clearTimeout(tNote); clearTimeout(tCurseur); majControle(e, c, { ['points.' + id]: { s: 'nc', note, fixe: true, par: S.moi.nom, at: maintenant() } }).catch(() => {}); if (document.activeElement) document.activeElement.blur(); delete S.b['r-' + id]; rendre(); },
   permis(b) { const { e, c } = courant(), s = b.dataset.s; if (s === 'corrige') { S.form = 'permis'; S.b = {}; rendre(); return; } S.form = null; S.b = {}; if ((c.permis || {}).s !== s) majControle(e, c, { permis: { s, par: S.moi.nom, at: maintenant() } }, sansCorrection(e, c)).catch(() => {}); rendre(); },
   permisok() {
     const { e, c } = courant(), a = e.permisCorrige || e.permis || {}, num = val('pnum', a.num).trim(); if (!num) return message('Le numéro du permis est nécessaire.', true);
@@ -472,7 +472,7 @@ const A = {
 };
 const reglagesNus = () => { const { essai, permisLevable, epreuve: x } = reglages(); return { essai, permisLevable, epreuve: x }; };
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-a]'); if (b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b); });
-let tNote = 0;
+let tNote = 0, tCurseur = 0; // tCurseur : curseur placé dans la remarque après l’appui ; annulé si le refus est enregistré avant
 function noter(t) { clearTimeout(tNote); const { e, c } = courant(), id = t.dataset.note, o = c && (c.points || {})[id]; if (!o || o.s === 'ok' || !modifiable(c) || o.fixe || (o.note || '') === t.value.trim()) return; majControle(e, c, { ['points.' + id + '.note']: t.value.trim() }).catch(() => {}); }
 document.addEventListener('input', ev => {
   const t = ev.target; if (t.id === 'q') { S.q = t.value; $('#lignes').innerHTML = lignes(); return; }
