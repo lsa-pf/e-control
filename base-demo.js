@@ -1,4 +1,4 @@
-/* e-Control — base de démonstration (adresse suivie de ?demo) : tout reste dans cet onglet, pilotes inventés, aucun accès à la Ligue. */
+/* e-Control — base de démonstration (adresse suivie de ?demo, ou de ?demo&ipad pour l'iPad partagé à codes) : tout reste dans cet onglet, pilotes inventés, aucun accès à la Ligue. */
 window.BaseDemo = function () {
   const M = window.Moteur, docs = new Map(), abonnes = new Set();
   const copie = x => JSON.parse(JSON.stringify(x));
@@ -7,7 +7,11 @@ window.BaseDemo = function () {
   const Base = {
     demo: true,
     photos: { suivre() {}, envoyer() {}, deposer(ch, b) { images.set(ch, URL.createObjectURL(b)); return Promise.resolve(); }, adresse: ch => images.get(ch) || '', supprimer(ch) { images.delete(ch); return Promise.resolve(); } },
-    surConnexion(cb) { setTimeout(() => cb({ uid: 'demo-1', email: 'hiro@exemple.pf', nom: 'Hiro A.' }), 0); },
+    surConnexion(cb) {
+      const ipad = /[?&]ipad\b/.test(location.search);
+      Promise.all([['c-hiro-a', '1234'], ['c-mareva-t', '5678']].map(([id, code]) => M.creerCode(code).then(c => docs.set('ct_codes/' + id, c)))).catch(() => {})
+        .then(() => cb(ipad ? { uid: 'demo-ipad', email: 'ipad@exemple.pf', nom: 'iPad' } : { uid: 'demo-1', email: 'hiro@exemple.pf', nom: 'Hiro A.' }));
+    },
     connecter() { return Promise.resolve(); },
     deconnecter() { location.reload(); },
     ecoute(p, cb) { const f = () => cb(docs.has(p) ? { id: p.split('/').pop(), ...copie(docs.get(p)) } : null, { cache: false, attente: false }); abonnes.add(f); setTimeout(f, 0); return () => abonnes.delete(f); },
@@ -29,6 +33,8 @@ window.BaseDemo = function () {
   const set = (p, d) => docs.set(p, copie(d)), jeu = window.JeuEssai();
   set('ct_habilites/hiro@exemple.pf', { nom: 'Hiro A.', role: 'admin', actif: true });
   set('ct_habilites/mareva@exemple.pf', { nom: 'Mareva T.', role: 'commissaire', actif: true });
+  set('ct_habilites/ipad@exemple.pf', { nom: 'iPad de la Ligue', role: 'ipad', actif: true });
+  set('ct_commissaires/c-hiro-a', { nom: 'Hiro A.', actif: true }); set('ct_commissaires/c-mareva-t', { nom: 'Mareva T.', actif: true });
   set('ct_reglages/general', { essai: true, permisLevable: true, epreuve: jeu.epreuve.id });
   const { id: epId, ...ep } = jeu.epreuve; set('ct_epreuves/' + epId, ep);
   const H = { uid: 'demo-1', nom: 'Hiro A.' }, T = { uid: 'demo-2', nom: 'Mareva T.' };

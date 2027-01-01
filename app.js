@@ -1,11 +1,12 @@
 /* e-Control — écrans et actions. Règles du contrôle : moteur.js. Accès à la base : base-firebase.js (ou base-demo.js). */
 (function () {
 'use strict';
-const VERSION_OUTIL = 7; // affichée sous la liste ; la même que dans sw.js et index.html
+const VERSION_OUTIL = 8; // affichée sous la liste ; la même que dans sw.js et index.html
 const M = window.Moteur, $ = s => document.querySelector(s), app = $('#app');
 let Base = null;
-const S = { moi: null, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
-const D = { reglages: null, epreuves: [], engages: null, controles: null, habilites: [], prec: {} };
+// S.poste : iPad partagé de la Ligue (compte commun) ; S.moi reste vide tant qu'un commissaire n'a pas tapé son code
+const S = { moi: null, poste: null, abonne: false, qui: null, chiffres: '', verifie: false, compte: null, acces: 'attente', filtre: 'tous', q: '', b: {}, form: null, consulte: null, attente: {}, enLigne: navigator.onLine };
+const D = { reglages: null, epreuves: [], engages: null, controles: null, habilites: [], commissaires: null, codes: null, reglesAbsentes: false, prec: {} };
 
 // ---------- Outils
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +15,7 @@ const heure = at => String(at || '').slice(11, 16);
 const reglages = () => Object.assign({ essai: true, permisLevable: true, epreuve: '' }, D.reglages || {});
 const epreuve = () => D.epreuves.find(e => e.id === reglages().epreuve) || null;
 const estAdmin = () => S.moi && S.moi.role === 'admin';
-const qui = () => ({ uid: S.moi.uid, nom: S.moi.nom });
+const qui = () => S.moi.com ? { uid: S.moi.uid, nom: S.moi.nom, com: S.moi.com } : { uid: S.moi.uid, nom: S.moi.nom };
 const engage = id => (D.engages || []).find(e => e.id === id) || null;
 const controleDe = e => e && (D.controles || []).find(c => c.id === M.idControle(c.epreuve.id, e.id, e.rang || 1)) || null;
 const val = (cle, defaut) => S.b[cle] !== undefined ? S.b[cle] : (defaut == null ? '' : defaut);
@@ -44,7 +45,7 @@ const reprendreRendu = () => setTimeout(() => { if (sale && !appui && !frappe())
 document.addEventListener('pointerdown', () => { appui = true; $('#msg').className = 'msg'; }, true);
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { appui = false; reprendreRendu(); }, true));
 document.addEventListener('focusout', reprendreRendu, true);
-window.addEventListener('online', () => { S.enLigne = true; reseau(); if (S.moi) Base.photos.envoyer(); });
+window.addEventListener('online', () => { S.enLigne = true; reseau(); if (S.abonne) Base.photos.envoyer(); });
 window.addEventListener('offline', () => { S.enLigne = false; reseau(); });
 function reseau() {
   const r = $('#reseau'); if (!r) return;
@@ -57,15 +58,17 @@ function reseau() {
 window.demarrer = function (base) {
   Base = base;
   Base.surConnexion(u => {
-    S.compte = u; S.moi = null;
+    S.compte = u; S.moi = S.poste = null;
     if (!u) { S.acces = 'deconnecte'; rendre(); return; }
     S.acces = 'verif'; rendre();
     let tente = false;
     Base.ecoute('ct_habilites/' + u.email, (h, m) => {
-      if (!S.moi && h && m.attente) return; // habilitation pas encore enregistrée par la base : les lectures seraient refusées
-      if (h && h.actif) { const deja = !!S.moi; S.moi = { uid: u.uid, email: u.email, nom: h.nom, role: h.role }; S.acces = 'ok'; if (!deja) { abonner(); Base.photos.suivre(n => { S.attente.p = n > 0; reseau(); }); Base.photos.envoyer(); } donneesChangees(); return; }
+      if (!S.abonne && h && m.attente) return; // habilitation pas encore enregistrée par la base : les lectures seraient refusées
+      if (h && h.actif) { const moi = { uid: u.uid, email: u.email, nom: h.nom, role: h.role };
+        if (h.role === 'ipad') { if (!S.poste) S.moi = null; S.poste = moi; if (!S.moi) S.acces = 'code'; } else { S.poste = null; S.moi = moi; S.acces = 'ok'; }
+        if (!S.abonne) { S.abonne = true; abonner(); Base.photos.suivre(n => { S.attente.p = n > 0; reseau(); }); Base.photos.envoyer(); } donneesChangees(); return; }
       if (!h && m.cache) return; // réponse locale incomplète : attendre la base
-      S.moi = null;
+      S.moi = S.poste = null;
       // Compte administrateur principal (défini dans les règles) : il s'habilite lui-même à sa première connexion. Refusé à tout autre compte.
       if (!h && !tente) { tente = true; Base.ecrire([{ op: 'creer', p: 'ct_habilites/' + u.email, d: { nom: u.nom || 'Administrateur', role: 'admin', actif: true } }]).catch(() => { S.acces = 'refuse'; rendre(); }); return; }
       S.acces = 'refuse'; rendre();
@@ -78,7 +81,45 @@ function abonner() {
   Base.ecoute('ct_reglages/general', r => { D.reglages = r || {}; suivreEpreuve(); donneesChangees(); }, err);
   Base.ecouteListe('ct_epreuves', null, l => { D.epreuves = l.sort((a, b) => String(b.date).localeCompare(String(a.date))); donneesChangees(); }, err);
   Base.ecouteListe('ct_habilites', null, l => { D.habilites = l.sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); donneesChangees(); }, err);
+  // Commissaires à code : noms lus par tous les habilités ; empreintes des codes réservées à l'iPad de la Ligue et à l'administrateur
+  const sansRegles = () => { D.reglesAbsentes = true; D.commissaires = D.commissaires || []; D.codes = D.codes || []; donneesChangees(); };
+  Base.ecouteListe('ct_commissaires', null, l => { D.commissaires = l.sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); verifierPoste(); donneesChangees(); }, sansRegles);
+  if (S.poste || estAdmin()) Base.ecouteListe('ct_codes', null, l => { D.codes = l; verifierPoste(); donneesChangees(); }, sansRegles);
 }
+
+// ---------- iPad partagé : un commissaire touche son nom et tape son code. Tout se fait sur l'iPad, donc aussi sans réseau.
+// Le commissaire reste identifié jusqu'à la fin de la journée, même si l'iPad ferme la page ; un code changé ou un accès retiré le déconnecte.
+const MEMOIRE = 'e-control-commissaire', ESSAIS = 'e-control-codes-faux';
+const memoire = { lire(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, ecrire(k, v) { try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); } catch (e) {} } };
+const actifs = () => (D.commissaires || []).filter(x => x.actif), codeDe = id => (D.codes || []).find(x => x.id === id);
+function identifier(x) { S.moi = { uid: S.poste.uid, email: S.poste.email, nom: x.nom, role: 'commissaire', com: x.id, hash: codeDe(x.id).hash }; S.acces = 'ok'; S.qui = null; S.chiffres = ''; }
+function verrouiller() { S.moi = null; S.acces = 'code'; S.qui = null; S.chiffres = ''; S.form = null; S.b = {}; memoire.ecrire(MEMOIRE, null); }
+function verifierPoste() {
+  if (!S.poste || !D.commissaires || !D.codes) return;
+  const ok = (id, hash) => { const x = actifs().find(y => y.id === id), c = codeDe(id); return x && c && c.hash === hash ? x : null; };
+  if (S.moi) { const x = ok(S.moi.com, S.moi.hash); if (x) S.moi.nom = x.nom; else { verrouiller(); message('Votre accès ou votre code a changé : identifiez-vous de nouveau.', true); } return; }
+  const m = Base.demo ? null : memoire.lire(MEMOIRE), x = m && m.jour === maintenant().slice(0, 10) && ok(m.com, m.hash);
+  if (x) identifier(x);
+}
+// Cinq codes faux de suite : 30 s d'attente, même si la page est rechargée
+const attenteCode = () => { const f = memoire.lire(ESSAIS); return f && f.n >= 5 ? Math.min(30, Math.ceil((f.at + 30000 - Date.now()) / 1000)) : 0; };
+async function essayerCode() {
+  const x = actifs().find(y => y.id === S.qui); if (!x) return;
+  S.verifie = true; rendre();
+  const bon = await M.verifierCode(S.chiffres, codeDe(x.id)).catch(() => false);
+  S.verifie = false; S.chiffres = '';
+  if (S.moi || !S.poste || S.qui !== x.id) return rendre();
+  if (bon) { memoire.ecrire(ESSAIS, null); identifier(x); if (!Base.demo) memoire.ecrire(MEMOIRE, { com: x.id, hash: S.moi.hash, jour: maintenant().slice(0, 10) }); return rendre(); }
+  const f = memoire.lire(ESSAIS), n = (f && f.n < 5 ? f.n : 0) + 1; memoire.ecrire(ESSAIS, { n, at: Date.now() });
+  message(n >= 5 ? 'Cinq codes faux : attendez 30 secondes.' : 'Code faux.', true); rendre();
+}
+function chiffre(c) {
+  if (S.moi || !S.poste || !S.qui || S.verifie) return;
+  const s = attenteCode(); if (s > 0) return message('Trop de codes faux : attendez encore ' + s + ' s.', true);
+  S.chiffres = c === 'eff' ? S.chiffres.slice(0, -1) : (S.chiffres + c).slice(0, 4);
+  if (S.chiffres.length === 4) essayerCode(); else rendre();
+}
+document.addEventListener('keydown', e => { if (/^\d$/.test(e.key)) chiffre(e.key); else if (e.key === 'Backspace') chiffre('eff'); });
 function suivreEpreuve() {
   const id = reglages().epreuve; if (id === epSuivie) return;
   epSuivie = id; abos.forEach(f => f()); abos = []; D.engages = D.controles = null; if (!id) return;
@@ -119,10 +160,10 @@ function creerControle(e, rang, vehicule, reprend) {
 }
 // Fiche ouverte puis quittée sans rien saisir : elle redevient « À contrôler »
 function rendreFiche(e, c) {
-  if (c && !(c.signatures || []).length && !(c.decisions || []).length && !Object.keys(c.points || {}).length && !(c.permis || {}).s && c.ouvertPar.uid === S.moi.uid && (e.rang || 1) === 1)
+  if (c && !(c.signatures || []).length && !(c.decisions || []).length && !Object.keys(c.points || {}).length && !(c.permis || {}).s && M.memeAuteur(c.ouvertPar, S.moi) && (e.rang || 1) === 1)
     ecrire([{ op: 'sup', p: pC(c) }, { op: 'sup', p: 'ct_epreuves/' + c.epreuve.id + '/resume/' + e.id }]).catch(() => {});
 }
-const modifiable = c => !(c.signatures || []).length && c.ouvertPar.uid === S.moi.uid;
+const modifiable = c => !!S.moi && !(c.signatures || []).length && M.memeAuteur(c.ouvertPar, S.moi);
 
 // ---------- Morceaux d'écran
 const LOGO = '<span class="logo">e-<b>Control</b></span>';
@@ -132,16 +173,28 @@ const rubanEssai = () => Base && Base.demo ? '<div class="essai">DÉMONSTRATION 
 function enTete(page) {
   return `<header class="tete"><div class="tg">${LOGO}<span class="sous">Contrôle technique · Ligue du sport automobile de Polynésie française</span></div>
   <nav aria-label="Sections">${estAdmin() ? `<button data-a="page" data-p="" class="${page === 'liste' ? 'ici' : ''}">Épreuve</button><button data-a="page" data-p="gestion" class="${page === 'gestion' ? 'ici' : ''}">Gestion</button>` : ''}</nav>
-  <button class="compte" data-a="sortir" title="Se déconnecter"><span>${esc(S.moi.nom)}</span><i>${esc(initiales(S.moi.nom))}</i></button></header>${rubanEssai()}`;
+  <button class="compte" data-a="${S.poste ? 'relais' : 'sortir'}" title="${S.poste ? 'Changer de commissaire' : 'Se déconnecter'}"><span>${esc(S.moi.nom)}</span><i>${esc(initiales(S.moi.nom))}</i></button></header>${rubanEssai()}`;
 }
 const enTeteFiche = (retour, act, titre, droite) => `<header class="tete"><button class="retour" data-a="${act}">${FLECHE}${retour}</button><h1 class="t1">${titre}</h1><span class="droite">${droite}</span></header>${rubanEssai()}`;
 const PUCE = { todo: 'p-todo', cours: 'p-cours', ok: 'p-ok', av: 'p-av', nc: 'p-nc' };
 
 // ---------- Écrans
+function ecranCode() {
+  const x = actifs().find(y => y.id === S.qui), pied = '<button class="lien" data-a="sortirposte">Déconnecter cet iPad de la Ligue</button>';
+  if (!D.commissaires || !D.codes) return `<main class="accueil"><div class="carte">${LOGO}<h1>Ouverture…</h1></div></main>`;
+  if (x) return `<main class="accueil"><div class="carte code">${LOGO}<h1>${esc(x.nom)}</h1><p>${S.verifie ? 'Vérification…' : 'Tapez votre code à 4 chiffres'}</p>
+    <div class="pts" role="status" aria-label="${S.chiffres.length} chiffre(s) sur 4">${[0, 1, 2, 3].map(i => `<i class="${i < S.chiffres.length ? 'mis' : ''}"></i>`).join('')}</div>
+    <div class="clavier">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-a="touche" data-c="${n}">${n}</button>`).join('')}<button class="txt" data-a="autrenom">Retour</button><button data-a="touche" data-c="0">0</button><button class="txt" data-a="touche" data-c="eff">Effacer</button></div>
+    ${Base.demo ? '<p class="petit">Démonstration : Hiro A. 1234, Mareva T. 5678.</p>' : '<p class="petit">Code oublié : l’administrateur de la Ligue vous en donne un nouveau.</p>'}</div></main>`;
+  const l = actifs();
+  return `<main class="accueil"><div class="carte code">${LOGO}<h1>Qui contrôle ?</h1>${l.length ? `<p>Touchez votre nom.</p><div class="noms">${l.map(y => `<button class="b grand" data-a="nom" data-id="${esc(y.id)}"><i class="ini">${esc(initiales(y.nom))}</i>${esc(y.nom)}</button>`).join('')}</div>`
+    : `<p>${D.reglesAbsentes ? 'Les règles de la base ne sont pas encore à jour : l’administrateur doit les publier, puis rouvrez la page.' : 'Aucun commissaire enregistré. L’administrateur de la Ligue ajoute les noms et les codes dans « Gestion », depuis son propre appareil.'}</p>`}${pied}</div></main>`;
+}
 function ecranAccueil() {
+  if (S.acces === 'code') return ecranCode();
   const t = {
     attente: ['Ouverture…', ''], verif: ['Vérification de votre habilitation…', ''],
-    deconnecte: ['Contrôle technique', '<p>Outil réservé aux commissaires techniques habilités par la Ligue.</p><button class="b bleu grand" data-a="entrer">Se connecter avec Google</button><p class="petit"><a href="?demo">Essayer la démonstration, sans compte</a></p>'],
+    deconnecte: ['Contrôle technique', '<p>Outil réservé aux commissaires techniques habilités par la Ligue.</p><button class="b bleu grand" data-a="entrer">Se connecter avec Google</button><p class="petit"><a href="?demo">Essayer la démonstration, sans compte</a> · <a href="?demo&ipad">la même, côté iPad partagé</a></p>'],
     refuse: ['Compte non habilité', `<p>Le compte <strong>${esc((S.compte || {}).email)}</strong> n’est pas dans la liste des commissaires techniques. Transmettez cette adresse à l’administrateur de la Ligue, puis rouvrez la page.</p><button class="b" data-a="sortir">Changer de compte</button>`]
   }[S.acces];
   return `<main class="accueil"><div class="carte">${LOGO}<h1>${t[0]}</h1>${t[1]}</div></main>`;
@@ -171,7 +224,8 @@ function ecranListe() {
   ${S.form === 'horsliste' ? formHorsListe() : ''}
   <div class="table"><div class="ligne entete"><span>N°</span><span>Pilote</span><span class="v">Véhicule</span><span class="im">Immat.</span><span class="li">Licence</span><span>Contrôle technique</span></div><div id="lignes">${lignes()}</div></div>
   <p class="petit">Touchez une ligne pour ouvrir le passeport technique. Une fiche ouverte par un commissaire apparaît « En cours » chez l’autre. · Version ${VERSION_OUTIL}</p>
-  <div class="finir"><span>Vous avez terminé ? Déconnectez-vous, pour que le commissaire suivant se connecte avec son propre compte.</span><button class="b" data-a="sortir">Me déconnecter (${esc(S.moi.nom)})</button></div></main>`;
+  ${S.poste ? `<div class="finir"><span>Vous passez la main ? Le commissaire suivant touche son nom et tape son code, même sans réseau.</span><button class="b" data-a="relais">Changer de commissaire (${esc(S.moi.nom)})</button></div>`
+    : `<div class="finir"><span>Vous avez terminé ? Déconnectez-vous, pour que le commissaire suivant se connecte avec son propre compte.</span><button class="b" data-a="sortir">Me déconnecter (${esc(S.moi.nom)})</button></div>`}</main>`;
 }
 const champ = (k, t, d, opt) => `<label class="champ ${(opt || {}).large ? 'large' : ''}"><span>${t}</span><input id="f-${k}" data-b="${k}" value="${esc(val(k, d))}" ${(opt || {}).num ? 'inputmode="numeric"' : ''} ${(opt || {}).type ? `type="${opt.type}"` : 'type="text"'} autocomplete="off"></label>`;
 const choix = (k, t, l, d) => `<label class="champ"><span>${t}</span><select id="f-${k}" data-b="${k}">${l.map(([v, x]) => `<option value="${esc(v)}" ${String(val(k, d)) === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
@@ -264,7 +318,8 @@ function ecranConcertation(e, cle) {
   const permis = cle === 'permis', b = M.bilan(c).bloquants.find(x => x.point === cle);
   const t = enTeteFiche('Retour au passeport', 'fiche', 'Concertation', `N° ${esc(e.n) || '—'} · ${esc(M.nomPilote(e))} · ${esc(voiture(c.vehicule))}`);
   if (!b || (permis && !reglages().permisLevable)) return t + '<main class="page"><div class="carte vide"><p>Ce point ne bloque plus le départ, ou ne peut pas être levé.</p></div></main>';
-  const noms = D.habilites.filter(h => h.actif), et = val('etat', '');
+  // Un commissaire peut avoir à la fois un code et un compte Google : son nom n'apparaît qu'une fois
+  const noms = [...new Map(D.habilites.filter(h => h.actif && h.role !== 'ipad').concat(actifs()).map(h => [h.nom, h])).values()].sort((a, b) => a.nom.localeCompare(b.nom, 'fr')), et = val('etat', '');
   const part = (id, n, r) => `<label class="part"><input type="checkbox" data-part="${esc(n)}" ${(S.b.part || [S.moi.nom]).includes(n) ? 'checked' : ''}>${esc(n)} <span>${r}</span></label>`;
   const bt = (k, x, cl) => `<button class="et ${et === k ? cl : ''}" data-a="cetat" data-s="${k}" aria-pressed="${et === k}">${x}</button>`;
   return t + `<main class="page deux"><section class="carte col"><div class="sur">Point bloquant</div><div class="bloc"><div class="sur rouge">${permis ? 'Permis non présenté' : 'Non conforme'} · départ refusé</div><b>${esc(b.t)}</b>${b.note ? `<div class="rouge">Remarque : ${esc(b.note)}</div>` : ''}<span class="petit">${esc(b.par)} · ${heure(b.at)}</span></div>
@@ -286,6 +341,7 @@ function ecranSignature(e) {
   <div class="lab">Signature du pilote, « lu et approuvé »</div><div class="cadre"><canvas id="sig" aria-label="Zone de signature"></canvas><span id="aide">Signez au doigt dans le cadre</span></div>
   <div class="actions"><button class="b" data-a="effacer">Effacer</button><button class="b bleu plein" data-a="valider">Valider le contrôle</button></div></section></main>`;
 }
+const formCommissaire = h => `<div class="form"><div class="grille g2">${champ('cnom', 'Nom affiché', h ? h.nom : '')}${champ('ccode', h ? 'Nouveau code (vide : inchangé)' : 'Code à 4 chiffres', '', { num: 1 })}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="comok" data-id="${h ? esc(h.id) : ''}">Enregistrer</button></div></div>`;
 function ecranGestion() {
   const r = reglages();
   return enTete('gestion') + `<main class="page deux"><div class="pile"><section class="carte col"><h2>Épreuve du jour</h2>
@@ -296,10 +352,15 @@ function ecranGestion() {
   <label class="part"><input type="checkbox" data-reg="essai" ${r.essai ? 'checked' : ''}>Mode essai <span>les contrôles sont marqués « essai » et effaçables</span></label>
   <label class="part"><input type="checkbox" data-reg="permisLevable" ${r.permisLevable ? 'checked' : ''}>Permis non présenté : oubli de bonne foi examiné en concertation <span>décoché : le départ reste refusé tant que le permis n’est pas présenté</span></label>
   <button class="b rougec" data-a="purger">Effacer les essais de l’épreuve en cours</button></section></div>
-  <section class="carte col"><h2>Commissaires habilités</h2>
-  ${D.habilites.map(h => `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${esc(h.id)}</span></div><em class="puce p-todo">${h.actif ? (h.role === 'admin' ? 'Administrateur' : 'Commissaire') : 'Retiré'}</em>${h.id === S.moi.email ? '' : `<button class="b" data-a="habil" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button>`}</div>`).join('')}
-  ${S.form === 'habil' ? `<div class="form"><div class="grille g2">${champ('hmail', 'Adresse du compte Google', '', { large: 1, type: 'email' })}${champ('hnom', 'Nom affiché')}${choix('hrole', 'Rôle', [['commissaire', 'Commissaire'], ['admin', 'Administrateur']], 'commissaire')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="ajouthabil">Enregistrer</button></div></div>` : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="habil">+ Ajouter</button></div>'}
-  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. Chaque commissaire se connecte avec son propre compte Google : son nom figure sur les passeports. Seuls les commissaires habilités voient les numéros de permis.</p>
+  <section class="carte col"><h2>Commissaires, par code</h2>
+  ${D.reglesAbsentes ? '<p class="petit rouge"><b>Règles Firestore à publier</b> : sans elles, les noms et les codes ne peuvent pas être enregistrés. Publiez-les, puis rouvrez la page.</p>' : ''}
+  ${(D.commissaires || []).map(h => S.form === 'com-' + h.id ? formCommissaire(h) : `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${h.actif ? (codeDe(h.id) ? 'Code enregistré' : 'Sans code') : 'Accès retiré'}</span></div><button class="b" data-a="formu" data-f="com-${esc(h.id)}">Nom ou code</button><button class="b" data-a="comactif" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button></div>`).join('') || '<p class="petit">Aucun commissaire enregistré.</p>'}
+  ${S.form === 'com-' ? formCommissaire(null) : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="com-">+ Ajouter un commissaire</button></div>'}
+  <p class="petit">Sur l’iPad de la Ligue, chaque commissaire touche son nom et tape son code : son nom figure sur les passeports. Un code n’est jamais affiché ni gardé en clair : s’il est oublié, donnez-en un nouveau.</p>
+  <h2>Comptes Google habilités</h2>
+  ${D.habilites.map(h => `<div class="rang ${h.actif ? '' : 'gris'}"><i class="ini">${esc(initiales(h.nom))}</i><div><b>${esc(h.nom)}</b><span>${esc(h.id)}</span></div><em class="puce p-todo">${h.actif ? ({ admin: 'Administrateur', ipad: 'iPad de la Ligue' }[h.role] || 'Commissaire') : 'Retiré'}</em>${h.id === S.moi.email ? '' : `<button class="b" data-a="habil" data-id="${esc(h.id)}">${h.actif ? 'Retirer' : 'Rétablir'}</button>`}</div>`).join('')}
+  ${S.form === 'habil' ? `<div class="form"><div class="grille g2">${champ('hmail', 'Adresse du compte Google', '', { large: 1, type: 'email' })}${champ('hnom', 'Nom affiché')}${choix('hrole', 'Rôle', [['ipad', 'iPad de la Ligue (codes)'], ['commissaire', 'Commissaire'], ['admin', 'Administrateur']], 'ipad')}</div><div class="actions"><button class="b" data-a="fermerform">Annuler</button><button class="b bleu" data-a="ajouthabil">Enregistrer</button></div></div>` : '<div class="actions g"><button class="b bleu" data-a="formu" data-f="habil">+ Ajouter</button></div>'}
+  <p class="petit">Les habilitations sont décidées par le bureau de la Ligue ; l’administrateur les applique ici. L’iPad de la Ligue reste connecté avec un compte qui lui est réservé, sans accès à cette page. Un commissaire peut aussi être habilité avec son compte Google, sur son propre appareil. Seuls les commissaires habilités voient les numéros de permis.</p>
   <h2>Modèle de fiche</h2><p class="petit">${esc(M.FICHE_2026.nom)}, ${M.tousPoints(M.FICHE_2026).length} points. Chaque passeport garde sa formulation. La modification du modèle ici est prévue à l’étape suivante.</p></section></main>`;
 }
 
@@ -384,6 +445,28 @@ const A = {
     $('#non').onclick = () => d.close(); $('#seul').onclick = () => { d.close(); Base.deconnecter(); };
     $('#tout').onclick = () => { if (!navigator.onLine) return message('Il faut du réseau pour fermer la session Google.', true); d.close(); Base.deconnecter(SORTIE_GOOGLE); };
     d.showModal(); },
+  nom(b) { S.qui = b.dataset.id; S.chiffres = ''; rendre(); },
+  autrenom() { S.qui = null; S.chiffres = ''; rendre(); },
+  touche(b) { chiffre(b.dataset.c); },
+  // Relais : la remarque en cours de frappe est enregistrée au nom de celui qui part, une fiche vide est rendue
+  relais() {
+    const t = document.activeElement; if (t && t.dataset && t.dataset.note) noter(t); clearTimeout(tNote); clearTimeout(tCurseur);
+    if (route()[0] === 'fiche') { const { e, c } = courant(); if (e) rendreFiche(e, c); }
+    verrouiller(); S.q = ''; S.filtre = 'tous'; aller(); rendre();
+  },
+  sortirposte() {
+    if (Object.values(S.attente).some(Boolean)) return message('Des saisies ou des photos attendent encore leur envoi : gardez l’iPad connecté jusqu’au retour du réseau.', true);
+    demander('Déconnecter cet iPad de la Ligue ? Inutile entre deux commissaires. Pour le reconnecter, il faudra du réseau et le mot de passe du compte Google de l’iPad.', 'Déconnecter', () => { memoire.ecrire(MEMOIRE, null); Base.deconnecter(); });
+  },
+  async comok(b) {
+    const id = b.dataset.id, h = D.commissaires.find(x => x.id === id), nom = val('cnom', h ? h.nom : '').trim(), code = val('ccode').trim();
+    if (!nom) return message('Le nom est nécessaire.', true);
+    if (code ? !M.codeValide(code) : !h || !codeDe(id)) return message('Le code doit comporter exactement 4 chiffres.', true);
+    const cle = id || 'c-' + M.slug(nom); if (D.commissaires.some(x => x.id !== id && (x.id === cle || M.slug(x.nom) === M.slug(nom)))) return message('Ce nom est déjà dans la liste.', true);
+    const ops = [{ op: 'creer', p: 'ct_commissaires/' + cle, d: { nom, actif: h ? h.actif : true } }]; if (code) ops.push({ op: 'creer', p: 'ct_codes/' + cle, d: await M.creerCode(code) });
+    S.form = null; S.b = {}; ecrire(ops).then(() => message(code ? 'Commissaire et code enregistrés.' : 'Nom enregistré.')).catch(() => {}); rendre();
+  },
+  comactif(b) { const h = D.commissaires.find(x => x.id === b.dataset.id), f = () => ecrire([{ op: 'maj', p: 'ct_commissaires/' + h.id, d: { actif: !h.actif } }]).catch(() => {}); if (h.actif) demander(`Retirer l’accès de ${h.nom} ? Ses contrôles passés sont conservés.`, 'Retirer', f); else f(); },
   page(b) { aller(...(b.dataset.p ? [b.dataset.p] : [])); },
   liste() { const { e, c } = courant(); if (e) rendreFiche(e, c); aller(); },
   fiche() { aller('fiche', route()[1]); },
@@ -467,7 +550,7 @@ const A = {
     const p = 'ct_epreuves/' + ep.id, ids = new Set(l.map(c => c.engage).concat(h.map(e => e.id)));
     demander(`Effacer définitivement ${l.length} contrôle(s) d’essai et ${h.length} engagé(s) d’essai de « ${ep.nom} » ? Les contrôles réels sont conservés.`, 'Effacer', () => Promise.all(l.flatMap(c => (c.photos || []).map(x => Base.photos.supprimer(cheminPhoto(c, x))))).then(() => ecrire(l.map(c => ({ op: 'sup', p: pC(c) })).concat(h.map(e => ({ op: 'sup', p: p + '/engages/' + e.id })), [...ids].map(i => ({ op: 'sup', p: p + '/resume/' + i }))))).then(() => message('Essais effacés.')).catch(() => {}));
   },
-  ajouthabil() { const m = val('hmail').trim().toLowerCase(), nom = val('hnom').trim(); if (!/^\S+@\S+\.\S+$/.test(m) || !nom) return message('L’adresse et le nom sont nécessaires.', true); if (D.habilites.some(h => h.id === m)) return message('Cette adresse est déjà dans la liste.', true); S.form = null; ecrire([{ op: 'creer', p: 'ct_habilites/' + m, d: { nom, role: val('hrole', 'commissaire'), actif: true } }]).catch(() => {}); S.b = {}; rendre(); },
+  ajouthabil() { const m = val('hmail').trim().toLowerCase(), nom = val('hnom').trim(); if (!/^\S+@\S+\.\S+$/.test(m) || !nom) return message('L’adresse et le nom sont nécessaires.', true); if (D.habilites.some(h => h.id === m)) return message('Cette adresse est déjà dans la liste.', true); S.form = null; ecrire([{ op: 'creer', p: 'ct_habilites/' + m, d: { nom, role: val('hrole', 'ipad'), actif: true } }]).catch(() => {}); S.b = {}; rendre(); },
   habil(b) { const h = D.habilites.find(x => x.id === b.dataset.id); const f = () => ecrire([{ op: 'maj', p: 'ct_habilites/' + h.id, d: { actif: !h.actif } }]).catch(() => {}); if (h.actif) demander(`Retirer l’habilitation de ${h.nom} ?`, 'Retirer', f); else f(); }
 };
 const reglagesNus = () => { const { essai, permisLevable, epreuve: x } = reglages(); return { essai, permisLevable, epreuve: x }; };

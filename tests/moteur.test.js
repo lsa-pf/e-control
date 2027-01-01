@@ -45,3 +45,13 @@ test('refus saisi par erreur, après signature : ajout signé de son auteur, nou
   c.decisions.push(d.decisions.__ajout); assert.equal(M.bilan(c).bloquants.length, 0); assert.equal(M.bilan(c).pretASigner, true); assert.equal(M.aGarder({ ...c, signatures: [], points: {} }), false);
 });
 test('après une concertation, un refus ne se corrige plus comme une erreur', () => { const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'x' }; c.decisions = [{ point: 'p07', etat: 'nc', solution: 'y' }]; assert.equal(M.corrigerRefus(c, 'p07', 'ok', '', qui, 't'), null); });
+test('code : jamais en clair, propre à chaque commissaire, 4 chiffres exactement', async () => {
+  const a = await M.creerCode('1234'), b = await M.creerCode('1234'); assert.notEqual(a.hash, b.hash); assert.ok(!JSON.stringify([a.sel, a.tours]).includes('1234') && a.hash.length === 64);
+  assert.equal(await M.verifierCode('1234', a), true); assert.equal(await M.verifierCode('1235', a), false); assert.equal(await M.verifierCode('1234', null), false);
+  assert.deepEqual(['0000', '123', '12345', '12a4', ''].map(M.codeValide), [true, false, false, false, false]);
+});
+test('deux iPads sur le même compte : le commissaire distingue les auteurs', () => {
+  const h = { uid: 'ipad', nom: 'Hiro', com: 'c-hiro' }, m = { uid: 'ipad', nom: 'Mareva', com: 'c-mareva' };
+  assert.equal(M.memeAuteur(h, { ...h, at: 't' }), true); assert.equal(M.memeAuteur(h, m), false); assert.equal(M.memeAuteur(h, { uid: 'ipad' }), false); assert.equal(M.memeAuteur({ uid: 'u' }, { uid: 'u' }), true);
+  assert.equal(M.nouveauControle(ep, eng('annee'), h, 't', true).ouvertPar.com, 'c-hiro');
+});
