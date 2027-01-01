@@ -12,7 +12,7 @@ Adresse : https://e-control.lsa-pf.org. Démonstration sans compte : https://e-c
 | `sw.js` | Ouverture sans réseau. Changer `VERSION` à chaque mise en ligne, ainsi que les `?v=` de `sw.js` et `index.html` et `VERSION_OUTIL` dans `app.js` (un essai le vérifie) |
 
 ## Connexion
-- **iPad de la Ligue** : il reste connecté avec un compte Google réservé (rôle « iPad de la Ligue », sans accès à la gestion). Chaque commissaire touche son nom et tape son code à 4 chiffres, même sans réseau. Démonstration : `?demo&ipad`.
+- **iPad partagé** : il reste connecté avec le compte Google de l'association à qui il appartient (rôle « iPad partagé », sans accès à la gestion). Chaque commissaire touche son nom et tape son code à 4 chiffres, même sans réseau. Démonstration : `?demo&ipad`.
 - **Administrateur** : compte Google de la Ligue. Il ajoute les noms et les codes dans « Gestion ».
 - **Commissaire sur son propre appareil** : compte Google habilité dans « Gestion ».
 - Un code n'est jamais enregistré en clair, seulement son empreinte (`ct_codes`). C'est e-Control qui vérifie le code ; la base vérifie que le commissaire inscrit existe et que son accès est actif.
