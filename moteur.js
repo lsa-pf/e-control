@@ -51,6 +51,18 @@
   const tousPoints = fiche => ((fiche && fiche.rubriques) || []).flatMap(r => r.points);
   const exige = (point, licence) => !(point.regle === 'licencies' && licence === 'jour');
 
+  // Sur l'iPad de la Ligue, le compte est commun : c'est le commissaire (com) qui distingue les auteurs, pas le compte (uid)
+  const memeAuteur = (a, b) => !!a && !!b && a.uid === b.uid && (a.com || '') === (b.com || '');
+  // Code à 4 chiffres : jamais gardé en clair. Seule son empreinte, lente à calculer et propre à chaque commissaire, est enregistrée.
+  const codeValide = c => /^\d{4}$/.test(String(c));
+  const hexa = o => Array.from(new Uint8Array(o), x => x.toString(16).padStart(2, '0')).join('');
+  async function empreinte(code, sel, tours) {
+    const o = new TextEncoder(), k = await crypto.subtle.importKey('raw', o.encode(String(code)), 'PBKDF2', false, ['deriveBits']);
+    return hexa(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: o.encode(sel), iterations: tours }, k, 256));
+  }
+  async function creerCode(code) { const sel = hexa(crypto.getRandomValues(new Uint8Array(16))), tours = 200000; return { sel, tours, hash: await empreinte(code, sel, tours) }; }
+  const verifierCode = async (code, c) => !!c && codeValide(code) && (await empreinte(code, c.sel, c.tours)) === c.hash;
+
   // Dernière décision de concertation portant sur un point (« permis » ou identifiant du point)
   function decision(c, cle) {
     const d = (c.decisions || []).filter(x => x.point === cle);
@@ -137,7 +149,7 @@
       engage: eng.id, n: String(eng.n || ''), pilote: nomPilote(eng), licence: eng.licence || '',
       vehicule: v, immatN: normImmat(v.immat), fiche: fiche || FICHE_2026,
       permis: {}, points: {}, decisions: [], signatures: [],
-      ouvertPar: { uid: qui.uid, nom: qui.nom, at: quand }, creeAt: quand, essai: !!essai
+      ouvertPar: { ...qui, at: quand }, creeAt: quand, essai: !!essai
     };
   }
   // Refus de départ enregistré ou concertation tenue : à garder dans l'historique, même sans signature
@@ -149,6 +161,6 @@
   }
   const ordreNumero = (a, b) => (parseInt(a.n, 10) || 1e9) - (parseInt(b.n, 10) || 1e9) || nomPilote(a).localeCompare(nomPilote(b), 'fr');
 
-  const M = { FICHE_2026, normImmat, slug, cherche, dateFr, nomPilote, idControle, tousPoints, exige, decision, etatPoint, etatPermis, bilan, etatControle, libelleEtat, resume, nouveauControle, refusCorrigeable, corrigerRefus, aGarder, precedents, ordreNumero };
+  const M = { FICHE_2026, memeAuteur, codeValide, creerCode, verifierCode, normImmat, slug, cherche, dateFr, nomPilote, idControle, tousPoints, exige, decision, etatPoint, etatPermis, bilan, etatControle, libelleEtat, resume, nouveauControle, refusCorrigeable, corrigerRefus, aGarder, precedents, ordreNumero };
   if (typeof module !== 'undefined' && module.exports) module.exports = M; else racine.Moteur = M;
 })(typeof window !== 'undefined' ? window : globalThis);
