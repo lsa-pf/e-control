@@ -33,3 +33,15 @@ test('même numéro de version partout', () => {
   const vus = [...(l('sw.js') + l('index.html')).matchAll(/(?:e-control-v|\?v=)(\d+)/g)].map(x => x[1]);
   assert.equal(vus.length, 10); assert.ok(vus.every(x => x === v));
 });
+test('refus saisi par erreur, avant signature : le point reprend son état, une trace reste, sans concertation', () => {
+  const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'sangle', fixe: true, par: 'Hiro A.', at: 't1' };
+  assert.equal(M.corrigerRefus(c, 'p07', 'av', ' ', qui, 't2'), null);
+  const d = M.corrigerRefus(c, 'p07', 'ok', '', qui, 't2');
+  assert.deepEqual(d['points.p07'], { s: 'ok', par: 'Hiro A.', at: 't2' }); assert.equal(d.erreurs.__ajout.note, 'sangle'); assert.equal(d.decisions, undefined);
+});
+test('refus saisi par erreur, après signature : ajout signé de son auteur, nouvelle signature demandée', () => {
+  const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'sangle', fixe: true }; c.signatures = [{ nd: 0 }];
+  const d = M.corrigerRefus(c, 'p07', 'ok', '', qui, 't2'); assert.deepEqual(Object.keys(d), ['decisions']); assert.equal(d.decisions.__ajout.par.uid, 'u');
+  c.decisions.push(d.decisions.__ajout); assert.equal(M.bilan(c).bloquants.length, 0); assert.equal(M.bilan(c).pretASigner, true); assert.equal(M.aGarder({ ...c, signatures: [], points: {} }), false);
+});
+test('après une concertation, un refus ne se corrige plus comme une erreur', () => { const c = plein('annee'); c.points.p07 = { s: 'nc', note: 'x' }; c.decisions = [{ point: 'p07', etat: 'nc', solution: 'y' }]; assert.equal(M.corrigerRefus(c, 'p07', 'ok', '', qui, 't'), null); });
